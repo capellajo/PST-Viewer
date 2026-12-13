@@ -1,0 +1,108 @@
+{
+  "version": 1,
+  "policy": {
+    "fallback": "code-native",
+    "note": "Recorded on first run (2026-12-14): no design-tool MCP is connected in this environment, so every screen resolves to code-native. Overridable per screen; screens registered later are picked up by ui-design re-verification."
+  },
+  "screens": {
+    "SCR-DESK-001": {
+      "name": "Startansicht",
+      "surface": "DESKTOP",
+      "feature": "FEAT-001",
+      "strategy": "code-native",
+      "source": {
+        "tool": "none",
+        "locator": "features/FEAT-001-pst-open/ui-design.md#scr-desk-001--startansicht"
+      },
+      "states": {
+        "covered": ["default", "empty", "loading", "error"],
+        "gaps": [
+          "'Letzte PST öffnen'-Angebot (FR-SET-005) — FEAT-018",
+          "status-bar content before any PST is open — design.md §4 silent; amendment E-1 filed"
+        ],
+        "supplements": []
+      },
+      "contract_bindings": [
+        "pst_open(const char* path, pst_open_result* out) — technical-design.md §3.2",
+        "OpenController::openPst(path) — technical-design.md §5.3 (toolbar open and drag & drop converge here)"
+      ],
+      "conformance": {
+        "result": "corrected",
+        "corrections": [
+          "tree-region loading representation borrows §4's detail-card skeleton (no tree skeleton defined); tokens only, no raw values",
+          "drop target is the existing body area — no new drop-panel component introduced",
+          "unrealized toolbar controls rendered in §4's disabled state rather than omitted"
+        ],
+        "escalations": ["E-1"]
+      },
+      "status": "designed",
+      "designed_at": "2026-12-14"
+    },
+    "SCR-DESK-002": {
+      "name": "PST-öffnen-Dialog",
+      "surface": "DESKTOP",
+      "feature": "FEAT-001",
+      "strategy": "code-native",
+      "source": {
+        "tool": "none",
+        "locator": "features/FEAT-001-pst-open/ui-design.md#scr-desk-002--pst-öffnen-dialog"
+      },
+      "states": {
+        "covered": ["default", "error", "cancelled"],
+        "gaps": [
+          "replacing an already-open PST (FR-FILE-007) — FEAT-003; would use §4 Dialog's overwrite-confirmation pattern"
+        ],
+        "supplements": []
+      },
+      "contract_bindings": [
+        "pst_open(const char* path, pst_open_result* out) — technical-design.md §3.2 (path from the picker)",
+        "OpenController::openPst(path) — technical-design.md §5.3"
+      ],
+      "conformance": {
+        "result": "corrected",
+        "corrections": [
+          "picker is the OS-native file dialog per ux-foundations B4, so §4 Dialog's scrim/radius/shadow are recorded as not applicable rather than force-applied; the platform fallback panel uses §4 Dialog exactly",
+          "error banner is rendered in the app shell, not in OS chrome"
+        ],
+        "escalations": []
+      },
+      "status": "designed",
+      "designed_at": "2026-12-14"
+    },
+    "SCR-DESK-003": {
+      "name": "Browser-Ansicht",
+      "surface": "DESKTOP",
+      "feature": "FEAT-001",
+      "strategy": "code-native",
+      "source": {
+        "tool": "none",
+        "locator": "features/FEAT-001-pst-open/ui-design.md#scr-desk-003--browser-ansicht"
+      },
+      "states": {
+        "covered": ["default", "loading", "error", "partial", "empty"],
+        "gaps": [
+          "list and detail regions are placeholders in FEAT-001 — content, sorting, pagination (FR-BROW-002/003/006) come with FEAT-004",
+          "determinate indexing progress bar (FR-FILE-002) — FEAT-003",
+          "per-folder damage wording (FR-FILE-005) — FEAT-002"
+        ],
+        "supplements": []
+      },
+      "contract_bindings": [
+        "pst_open(const char* path, pst_open_result* out) — technical-design.md §3.2 (folders[].name/depth/mail_count/provisional, folder_count, mail_estimate, flags, detail, code)",
+        "pst_result_free(pst_open_result* out) — technical-design.md §3.2 (tree data lifetime)",
+        "FolderStore::replace_tree / all_folders — technical-design.md §3.3, §5.3 (tree model backing the region)"
+      ],
+      "conformance": {
+        "result": "corrected",
+        "corrections": [
+          "provisional counts rendered as ≈ in --color-text-muted/--text-meta with accessible name '… (vorläufig)' — in-system tokens, no new token",
+          "compact folder selector: 40 px visual height per §4 with a 44 px hit area per §5",
+          "read-state confirmed as 4 px --color-info dot plus the word 'Ungelesen' in the accessible name, never colour alone (design.md §9 gap 5 closed here)"
+        ],
+        "escalations": ["E-2", "E-3", "E-4"]
+      },
+      "status": "designed",
+      "designed_at": "2026-12-14"
+    }
+  }
+}

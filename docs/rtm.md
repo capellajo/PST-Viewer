@@ -9,12 +9,12 @@
 
 | Req ID | Requirement (short) | Priority | Status | Source | Use case(s) | Design ref | Plan ref | Test ref |
 | :----- | :------------------ | :------- | :----- | :----- | :----------- | :--------- | :------- | :------- |
-| FR-FILE-001 | PST-Datei auswählen → Laden beginnt, Ordnerstruktur wird gezeigt | Must | Active | Stakeholderinterview (Phase 1/2) | UC-001 | ADR-002, features/FEAT-001-pst-open/technical-design.md | FEAT-001 | _TBD_ |
+| FR-FILE-001 | PST-Datei auswählen → Laden beginnt, Ordnerstruktur wird gezeigt | Must | Active | Stakeholderinterview (Phase 1/2) | UC-001 | ADR-002, features/FEAT-001-pst-open/technical-design.md, features/FEAT-001-pst-open/ui-design.md | FEAT-001 | _TBD_ |
 | FR-FILE-002 | Indexierung im Hintergrund mit Fortschrittsanzeige, Ordner sofort sichtbar | Must | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-004 | FEAT-003 | _TBD_ |
-| FR-FILE-003 | Keine/strukturell unlesbare PST → klare Fehlermeldung, kein Crash | Must | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-002, features/FEAT-001-pst-open/technical-design.md | FEAT-001 | _TBD_ |
+| FR-FILE-003 | Keine/strukturell unlesbare PST → klare Fehlermeldung, kein Crash | Must | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-002, features/FEAT-001-pst-open/technical-design.md, features/FEAT-001-pst-open/ui-design.md | FEAT-001 | _TBD_ |
 | FR-FILE-004 | Verschlüsselte/passwortgeschützte PST → Unsupported-Meldung | Should | Active | Stakeholderinterview (TBD-003) | UC-001 | ADR-002 | FEAT-002 | _TBD_ |
 | FR-FILE-005 | Truncierte/beschädigte PST → recoverbarer Teil wird gezeigt und markiert | Should | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-002 | FEAT-002 | _TBD_ |
-| FR-FILE-006 | Geöffnete PST wird nie geschrieben oder verändert | Must | Active | Goal G3 / Read-only-Entscheidung | UC-001, UC-003, UC-005 | ADR-002, features/FEAT-001-pst-open/technical-design.md | FEAT-001 | _TBD_ |
+| FR-FILE-006 | Geöffnete PST wird nie geschrieben oder verändert | Must | Active | Goal G3 / Read-only-Entscheidung | UC-001, UC-003, UC-005 | ADR-002, features/FEAT-001-pst-open/technical-design.md, features/FEAT-001-pst-open/ui-design.md | FEAT-001 | _TBD_ |
 | FR-FILE-007 | Neue Datei geöffnet → aktuelle Datei wird geschlossen (nur eine PST offen) | Must | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-004 | FEAT-003 | _TBD_ |
 | FR-FILE-008 | Datei nicht zugreifbar → Fehlermeldung mit Ursache | Must | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-002 | FEAT-002 | _TBD_ |
 | FR-FILE-009 | Laden abbrechen → Indexierung stoppen, Ressourcen freigeben | Should | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-004 | FEAT-003 | _TBD_ |
@@ -23,7 +23,7 @@
 
 | Req ID | Requirement (short) | Priority | Status | Source | Use case(s) | Design ref | Plan ref | Test ref |
 | :----- | :------------------ | :------- | :----- | :----- | :----------- | :--------- | :------- | :------- |
-| FR-BROW-001 | Ordnerbaum mit verschachtelten Ordnern und Mailzählern | Must | Active | Stakeholderinterview (Phase 1) | UC-001 | ADR-003, features/FEAT-001-pst-open/technical-design.md | FEAT-001 | _TBD_ |
+| FR-BROW-001 | Ordnerbaum mit verschachtelten Ordnern und Mailzählern | Must | Active | Stakeholderinterview (Phase 1) | UC-001 | ADR-003, features/FEAT-001-pst-open/technical-design.md, features/FEAT-001-pst-open/ui-design.md | FEAT-001 | _TBD_ |
 | FR-BROW-002 | Mailliste: Absender, Betreff, Datum, Lesestatus, Anhang-Indikator | Must | Active | Stakeholderinterview (Phase 1) | UC-001, UC-004 | ADR-003 | FEAT-004 | _TBD_ |
 | FR-BROW-003 | Sortierung nach Datum/Absender/Betreff, auf- oder absteigend | Must | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-003 | FEAT-004 | _TBD_ |
 | FR-BROW-004 | Listen und Zähler wachsen während der Indexierung sichtbar | Must | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-003, ADR-004 | FEAT-003 | _TBD_ |
@@ -92,10 +92,10 @@
 
 | Req ID | Requirement (short) | Priority | Status | Source | Use case(s) | Design ref | Plan ref | Test ref |
 | :----- | :------------------ | :------- | :----- | :----- | :----------- | :--------- | :------- | :------- |
-| FR-IF-UI-001 | Desktop-GUI mit drei Regionen: Baum, Liste, Detail | Must | Active | Phase 4 (Interfaces) | UC-001, UC-002, UC-006 | ADR-006, features/FEAT-001-pst-open/technical-design.md | FEAT-001 | _TBD_ |
-| FR-IF-UI-002 | Dateiwahl per Dialog und Drag & Drop | Must | Active | Phase 4 (Interfaces) | UC-001 | ADR-006, features/FEAT-001-pst-open/technical-design.md | FEAT-001 | _TBD_ |
+| FR-IF-UI-001 | Desktop-GUI mit drei Regionen: Baum, Liste, Detail | Must | Active | Phase 4 (Interfaces) | UC-001, UC-002, UC-006 | ADR-006, features/FEAT-001-pst-open/technical-design.md, features/FEAT-001-pst-open/ui-design.md | FEAT-001 | _TBD_ |
+| FR-IF-UI-002 | Dateiwahl per Dialog und Drag & Drop | Must | Active | Phase 4 (Interfaces) | UC-001 | ADR-006, features/FEAT-001-pst-open/technical-design.md, features/FEAT-001-pst-open/ui-design.md | FEAT-001 | _TBD_ |
 | FR-IF-HW-001 | Standard-Desktop-Hardware; lokaler Speicher für Exporte | Must | Active | Phase 4 (Interfaces) | UC-005 | _TBD_ | Foundations | _TBD_ |
-| FR-IF-SW-001 | PST-Lesung nur über lokales Dateisystem, ohne Outlook | Must | Active | Phase 4 (Interfaces), [MS-PST] | UC-001 | ADR-002, features/FEAT-001-pst-open/technical-design.md | FEAT-001 | _TBD_ |
+| FR-IF-SW-001 | PST-Lesung nur über lokales Dateisystem, ohne Outlook | Must | Active | Phase 4 (Interfaces), [MS-PST] | UC-001 | ADR-002, features/FEAT-001-pst-open/technical-design.md, features/FEAT-001-pst-open/ui-design.md | FEAT-001 | _TBD_ |
 | FR-IF-SW-002 | Export schreibt EML/MBOX über Standard-Filesystem-APIs | Must | Active | Phase 4 (Interfaces) | UC-003, UC-005 | _TBD_ | FEAT-013 | _TBD_ |
 | FR-IF-SW-003 | Anhang-Vorschau durch eingebaute/gebündelte Renderfähigkeit | Should | Active | Phase 4 (Interfaces) | UC-002, UC-003 | ADR-005 | FEAT-010 | _TBD_ |
 | FR-IF-COM-001 | Keine Netzwerk-/Server-Kommunikation in v1 | Must | Active | Phase 4 (Interfaces), Goal G3 | UC-006 | ADR-001, ADR-007 | Foundations | _TBD_ |
