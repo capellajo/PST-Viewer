@@ -25,9 +25,11 @@ Order is dependency order: fixtures/schema → domain → contract → wiring �
   - **Design:** §3.1, §5.1, §6 AC-06/AC-07/AC-12.
   - **Cites:** FR-FILE-003 (Must), FR-FILE-006 (Must), NFR-MNT-001.
 
-- [ ] **4. Folder-structure walk with bounds**
+- [x] **4. Folder-structure walk with bounds**
   - **Does:** implement `structure.rs`: root container resolution, recursive folder walk, name + item-count extraction, parents-before-children ordering, and the 2 MiB / 2 s / 10 000-node caps that set `OpenFlags::TRUNCATED` instead of failing. Unknown subnode classes are skipped, not fatal.
-  - **Done when:** `nested.pst` yields the expected tree (parent/child, depth, counts, `count_provisional = 1`); a truncated fixture yields a partial tree with the truncation flag set and no panic; the walk reads ≤ 2 MiB (measured in the test); the name-extraction function's spec assumption is confirmed against the real fixtures and any deviation is corrected here.
+  - **Done when:** `nested.pst` yields the expected tree (parent/child, depth, counts, `count_provisional = 1`); a truncated fixture yields a partial tree with the truncation flag set and no panic; the walk reads ≤ 2 MiB (measured in the test); the name-extraction function's spec assumption is confirmed against the real fixtures and any deviation is corrected here. *(demonstrated by `tests/structure_walk.rs`: exact-tree assertion on `nested.pst`; partial tree + `TRUNCATED` on `truncated.pst`; the 12 000-folder chain measures 1 279 952 bytes read against the 2 MiB bound — in this fixture format the node cap fires first, so the read bound is verified as a bound, not as the trigger.)*
+  - **Fixture-confirmed layout (§8 open item 2, closed here):** NAFR root reference sits at NAFR offset 16 (`id` 8 + `refcount` 4 + `pad` 4), not the guessed 24; the class-10 name record is `name_len` (UTF-16 code units) at offset 16 and the name bytes at offset 24, capped at 12 units. Deviations handled inside `extract_name`, the isolated function §5.1 intended: a non-10 class or an unusable declared length yields an empty name with the node kept; an orphan surrogate half decodes to U+FFFD rather than aborting the walk.
+  - **Design-consistent decisions recorded:** the root container *is* a node in `tree` (id 0, `parent_id: None`, depth 0) but its name is pinned to `""` — the fixture format gives it no name record, and §3.1 names no root label — so `total_folders = tree.len() - 1`, which is the empty-state signal (`no-folders.pst` → 0) the UI's "Keine Ordner gefunden" binds to (§4).
   - **Design:** §3.1, §5.1, D-005, D-006.
   - **Cites:** FR-BROW-001, FR-IF-SW-001, NFR-PERF-001, NFR-PERF-003.
 

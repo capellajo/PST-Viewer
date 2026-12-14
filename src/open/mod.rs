@@ -9,6 +9,7 @@
 
 pub mod header;
 pub mod read;
+pub mod structure;
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -98,11 +99,9 @@ pub fn open(path: &str) -> Result<OpenOutcome, PstError> {
     // Stage 2: bounded 64-byte head, signature and format version (§5.1).
     let header = header::check_header(&mut file)?;
 
-    // Stages 3 and 4 — root-node resolution and the bounded folder walk —
-    // are implemented in `structure.rs` by task 4; the file handle and header
-    // are what that walk consumes. Until then the tree is empty and the
-    // estimate is zero, and no flag is set.
-    let _ = header;
+    // Stages 3 and 4: root-node resolution and the bounded breadth-first
+    // folder walk (§3.1, §5.1, D-005/D-006).
+    let walk = structure::walk(&mut file, &header)?;
 
     let handle = NEXT_HANDLE.fetch_add(1, Ordering::Relaxed);
     match registry().lock() {
@@ -110,12 +109,21 @@ pub fn open(path: &str) -> Result<OpenOutcome, PstError> {
         Err(_) => return Err(PstError::Internal),
     }
 
+    // The root container is a node but not a folder: total_folders counts the
+    // entries below it. The estimate saturates so a pathological tree cannot
+    // wrap (AC-09: caps bound behaviour, not correctness of the sum).
+    let tree = walk.tree;
+    let total_folders = (tree.len() - 1) as u32;
+    let estimate = tree
+        .iter()
+        .fold(0u32, |acc, node| acc.saturating_add(node.mail_count));
+
     Ok(OpenOutcome {
         handle,
-        tree: Vec::new(),
-        total_folders: 0,
-        total_mail_estimate: 0,
-        flags: OpenFlags::default(),
+        tree,
+        total_folders,
+        total_mail_estimate: estimate,
+        flags: walk.flags,
     })
 }
 
