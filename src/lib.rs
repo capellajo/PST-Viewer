@@ -3,5 +3,6 @@
 //! and `index` (folder store, §3.3/§4) exist; the header and structure stages
 //! of the open path land in T3/T4.
 
+pub mod abi;
 pub mod index;
 pub mod open;

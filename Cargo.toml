@@ -13,3 +13,9 @@ path = "tests/fixtures/gen/gen.rs"
 [dependencies]
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 sha2 = "0.11.3"
+
+# §3.2 rule 2 proof: the contract suite builds with --features panic-probe so
+# a deliberately panicking Rust path (src/abi.rs pst_probe_panic) can be
+# observed surfacing as PST_ERR_INTERNAL instead of unwinding across the ABI.
+[features]
+panic-probe = []
