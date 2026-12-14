@@ -19,7 +19,7 @@ Order is dependency order: fixtures/schema → domain → contract → wiring �
   - **Design:** §3.3, §4, decisions D-002, D-003.
   - **Cites:** FR-BROW-001, ADR-003.
 
-- [ ] **3. Header check and read-only file access**
+- [x] **3. Header check and read-only file access**
   - **Does:** implement `pstcore::open`'s header stage: bounded 64-byte read via `read.rs` (`OpenOptions::read(true)`, 64 KiB cap), signature and format-version verification, `PstError` for `NotAPst` and the IO variants.
   - **Done when:** unit tests over `garbage.bin`, a 0-byte file, a truncated header and a missing path each return the mapped error code; **the fixture's SHA-256 and mtime are identical before and after `open`/`close`**; `open`/structure modules reach ≥ 80 % coverage in `cargo-llvm-cov`.
   - **Design:** §3.1, §5.1, §6 AC-06/AC-07/AC-12.

@@ -1,0 +1,155 @@
+//! FEAT-001 task 3 — done-when for the header stage (§3.1, §5.1, AC-06/07/12).
+//!
+//! Each named bad input returns its mapped `PstError`, and opening/closing a
+//! fixture provably does not touch it: SHA-256 and mtime identical before and
+//! after `open`/`close` (FR-FILE-006).
+
+use pstcore::open::{close, header, open, read, PstError};
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::path::PathBuf;
+
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+
+fn fixture(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
+}
+
+/// Open and return just the error variant, if any.
+fn open_err(path: &str) -> Option<PstError> {
+    open(path).err()
+}
+
+const CHARS: &[u8; 16] = b"0123456789abcdef";
+
+fn sha256_of(path: &PathBuf) -> String {
+    let bytes = fs::read(path).expect("fixture readable");
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        out.push(CHARS[(b >> 4) as usize] as char);
+        out.push(CHARS[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+fn temp_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("pstcore-t3-{tag}"));
+    fs::create_dir_all(&dir).expect("temp dir");
+    dir
+}
+
+#[test]
+fn garbage_bin_is_not_a_pst() {
+    assert_eq!(open_err(fixture("garbage.bin").to_str().unwrap()), Some(PstError::NotAPst));
+}
+
+#[test]
+fn zero_byte_file_is_not_a_pst() {
+    let path = temp_dir("zero").join("empty.pst");
+    fs::write(&path, b"").expect("write empty file");
+    assert_eq!(open_err(path.to_str().unwrap()), Some(PstError::NotAPst));
+}
+
+#[test]
+fn truncated_header_is_not_a_pst() {
+    // Byte surgery on a real fixture: a head cut off mid-header (AC-07).
+    let path = temp_dir("truncated-head").join("head.pst");
+    let head_only = fs::read(fixture("clean.pst")).unwrap()[..300].to_vec();
+    fs::write(&path, head_only).expect("write truncated head");
+    assert_eq!(open_err(path.to_str().unwrap()), Some(PstError::NotAPst));
+}
+
+#[test]
+fn missing_path_maps_to_io_missing() {
+    assert_eq!(
+        open_err("/definitely/not/here/pst-viewer-does-not-exist.pst"),
+        Some(PstError::IoMissing)
+    );
+}
+
+#[test]
+fn empty_path_is_an_invalid_argument() {
+    assert_eq!(open_err(""), Some(PstError::InvalidArgument));
+}
+
+#[test]
+fn ansi_pst_version_is_unsupported() {
+    // Same head as clean.pst, but the ANSI format version 0x09 (§3.1, TBD-002).
+    let path = temp_dir("ansi").join("ansi.pst");
+    let mut bytes = fs::read(fixture("clean.pst")).unwrap();
+    bytes[3] = 0x09;
+    fs::write(&path, bytes).expect("write ansi head");
+    assert_eq!(open_err(path.to_str().unwrap()), Some(PstError::UnsupportedFormat));
+}
+
+// Mode bits are a unix concept; on the Windows runner the mapping is covered
+// by the IO-error mapping itself, not by fabricating a denial.
+#[cfg(unix)]
+#[test]
+fn permission_denied_maps_to_io_permission() {
+    let path = temp_dir("perm").join("locked-mode.pst");
+    fs::write(&path, fs::read(fixture("clean.pst")).unwrap()).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+    // Only a genuine permission failure may be claimed; if the OS reports
+    // something else, the test fails rather than asserting a weaker result.
+    let err = open_err(path.to_str().unwrap());
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(err, Some(PstError::IoPermission));
+}
+
+#[test]
+fn valid_fixture_open_succeeds_and_close_is_safe() {
+    let outcome = open(fixture("clean.pst").to_str().unwrap()).expect("clean.pst opens");
+    assert_ne!(outcome.handle, 0);
+    // close(0) is a no-op (§3.2 rule 4); double-close of a real handle is safe.
+    close(0);
+    close(outcome.handle);
+    close(outcome.handle);
+}
+
+#[test]
+fn opening_and_closing_a_fixture_leaves_it_byte_identical() {
+    for name in ["clean.pst", "nested.pst", "no-folders.pst", "truncated.pst"] {
+        let path = fixture(name);
+        let before_hash = sha256_of(&path);
+        let before_mtime = path.metadata().expect("metadata").modified().expect("mtime");
+
+        let outcome = open(path.to_str().unwrap()).expect("fixture opens");
+        close(outcome.handle);
+
+        let after_hash = sha256_of(&path);
+        let after_mtime = path.metadata().expect("metadata").modified().expect("mtime");
+        assert_eq!(before_hash, after_hash, "{name} content changed during open/close");
+        assert_eq!(before_mtime, after_mtime, "{name} mtime changed during open/close");
+    }
+}
+
+#[test]
+fn read_at_caps_at_64_kib() {
+    let path = temp_dir("cap").join("big.bin");
+    fs::write(&path, vec![0u8; 100 * 1024]).unwrap();
+    let mut file = read::open_read_only(path.to_str().unwrap()).unwrap();
+    let got = read::read_at(&mut file, 0, 100 * 1024).unwrap();
+    assert_eq!(got.len(), read::MAX_READ_LEN);
+}
+
+#[test]
+fn read_at_past_eof_returns_empty_and_short_reads_truncate() {
+    let mut file = read::open_read_only(fixture("clean.pst").to_str().unwrap()).unwrap();
+    let at_eof = read::read_at(&mut file, 10_000, 64).unwrap();
+    assert!(at_eof.is_empty());
+    let short = read::read_at(&mut file, 800, 64).unwrap();
+    assert_eq!(short.len(), 48); // clean.pst is 848 bytes
+}
+
+#[test]
+fn header_check_reports_version_and_size_on_good_input() {
+    let mut file = read::open_read_only(fixture("nested.pst").to_str().unwrap()).unwrap();
+    let info = header::check_header(&mut file).expect("nested.pst has a valid head");
+    assert_eq!(info.format_version, 0x13);
+    assert_eq!(info.file_size, 1104);
+}
