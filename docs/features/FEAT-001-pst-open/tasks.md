@@ -3,7 +3,7 @@
 Design: `technical-design.md` (§ references below). One task per focused session.
 Order is dependency order: fixtures/schema → domain → contract → wiring → UI-integration → E2E → verification.
 
-> **Environment prerequisite before task 1:** `cargo`, `rustc`, `cmake`/`qmake` are not installed on this machine (only `g++`). Either install them or run the builds on the CI runners. This is technical-design §8, open item 1 — it does not change the design, only what can be *executed* locally.
+> **Environment prerequisite, current state:** `cargo`/`rustc` and `g++` are available (tasks 1–5 ran locally), but `cmake`/`qmake` and the Qt development headers are still absent, and installing them needs interactive root this session does not have. This is technical-design §8, open item 1 — it changes nothing in the design, only what can be *executed* locally; tasks 6, 7 and 8 are gated on it.
 
 ---
 
@@ -47,6 +47,7 @@ Order is dependency order: fixtures/schema → domain → contract → wiring �
   - **Design:** §3.2, §3.4, §5.3, AC-01/04/06/10.
   - **Cites:** FR-FILE-001, FR-IF-UI-002, FR-BROW-001, NFR-REL-003.
   - **Note:** the *screen* behaviour (states, token usage, breakpoints) is ui-design's half; this task only supplies the wiring those screens bind to.
+  - **Blocked — toolchain, not design (attempt record):** the done-when is QTest behaviour, so it cannot flip without the Qt dev toolchain. Attempt 1: probed the machine — `qmake`, `cmake`, `moc`, `uic` absent, no Qt headers (`/usr/include/qt6` missing); only Qt 6.10.2 *runtime* libraries are installed. Attempt 2: install it — the distro archive resolves `cmake` and the Qt6 dev packages, but `sudo` demands an interactive password and this session has no root, so the install cannot run here. Attempt 3: the design §8 alternative, "run the builds on the CI runners" — the repo has no remote and no workflow files yet, so there is no runner to hand it to. The box stays unchecked and no Qt source is written against a toolchain that cannot compile it: that would commit an unverifiable state as if it were work done. **Resume path:** on this machine `sudo apt-get install -y cmake qt6-base-dev qt6-tools-dev` (interactive), or stand up the CI runners T10 already assumes — then this task's done-when runs exactly as written.
 
 - [ ] **7. UI integration: token-driven rendering**
   - **Does:** bind the tree region, toolbar, list and detail placeholders to `tokens.json` (light and dark role sets) per design.md §3/§4.
