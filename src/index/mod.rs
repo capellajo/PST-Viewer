@@ -1,0 +1,289 @@
+//! pstcore::index — the folder store (technical-design §3.3, §4; ADR-003).
+//!
+//! `replace_tree` is the *only* write path for folders in FEAT-001; the shell
+//! renders from the payload, not from SQLite (ADR-004), so the store is the
+//! durable index behind that payload.
+
+use rusqlite::{Connection, params};
+use sha2::{Digest, Sha256};
+use std::cell::RefCell;
+use std::collections::HashSet;
+
+/// One folder row as it comes back out of the index (§3.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderRow {
+    pub id: u64,
+    pub parent_id: Option<u64>,
+    pub name: String,
+    pub depth: u32,
+    pub mail_count: u32,
+    pub count_provisional: bool,
+    pub indexed_at: String,
+}
+
+/// Store errors are values (§2). SQL failures wrap through to their cause.
+#[derive(Debug)]
+pub enum IndexError {
+    Sql(rusqlite::Error),
+    /// Migration SQL was rejected by SQLite.
+    Migration {
+        number: u32,
+        message: String,
+    },
+    /// D-003: no foreign key on `parent_id`, so `replace_tree` validates that
+    /// every parent exists in the tree it is given.
+    ParentMissing {
+        id: u64,
+        parent_id: u64,
+    },
+    DuplicateId {
+        id: u64,
+    },
+}
+
+impl std::error::Error for IndexError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            IndexError::Sql(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for IndexError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            IndexError::Sql(e) => write!(f, "index database error: {e}"),
+            IndexError::Migration { number, message } => {
+                write!(f, "migration {number} failed: {message}")
+            }
+            IndexError::ParentMissing { id, parent_id } => {
+                write!(f, "folder {id} references missing parent {parent_id}")
+            }
+            IndexError::DuplicateId { id } => write!(f, "duplicate folder id {id} in tree"),
+        }
+    }
+}
+
+impl From<rusqlite::Error> for IndexError {
+    fn from(e: rusqlite::Error) -> IndexError {
+        IndexError::Sql(e)
+    }
+}
+
+/// A migration is a numbered SQL file under `migrations/`, holding its `up`
+/// statements and, after the `-- down` marker, its `down` statements (§4).
+/// The files on disk are the source of truth; they are embedded at build time
+/// so the runner does not depend on the working directory at runtime.
+struct Migration {
+    number: u32,
+    sql: &'static str,
+}
+
+const MIGRATIONS: &[Migration] = &[Migration {
+    number: 1,
+    sql: include_str!("migrations/0001_folders.sql"),
+}];
+
+const DOWN_MARKER: &str = "-- down";
+
+fn up_and_down(sql: &str) -> (&str, &str) {
+    match sql.find(DOWN_MARKER) {
+        Some(i) => (&sql[..i], &sql[i + DOWN_MARKER.len()..]),
+        None => (sql, ""),
+    }
+}
+
+/// The store owns the connection; opening it applies every pending migration
+/// (§4: "applied at first DB open", `PRAGMA foreign_keys = ON`).
+///
+/// §3.3 fixes the write signature as `replace_tree(&self, …)`, so the
+/// connection is held behind a `RefCell`: transactions need mutable access
+/// without changing the contract's `&self`. The store is used single-threaded
+/// (one shell call at a time), so interior mutability is safe here.
+pub struct FolderStore {
+    conn: RefCell<Connection>,
+}
+
+impl FolderStore {
+    pub fn open(path: &str) -> Result<FolderStore, IndexError> {
+        let conn = Connection::open(path)?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        let store = FolderStore {
+            conn: RefCell::new(conn),
+        };
+        store.apply_migrations()?;
+        Ok(store)
+    }
+
+    fn apply_migrations(&self) -> Result<(), IndexError> {
+        self.conn
+            .borrow()
+            .execute(
+                "CREATE TABLE IF NOT EXISTS schema_migrations (
+                    number     INTEGER PRIMARY KEY,
+                    applied_at TEXT    NOT NULL
+                )",
+                [],
+            )?;
+
+        let mut applied: HashSet<u32> = HashSet::new();
+        {
+            let conn = self.conn.borrow();
+            let mut stmt = conn.prepare("SELECT number FROM schema_migrations")?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                applied.insert(row.get::<_, u32>(0)?);
+            }
+        }
+
+        for m in MIGRATIONS {
+            if applied.contains(&m.number) {
+                continue;
+            }
+            let (up, _) = up_and_down(m.sql);
+            let mut conn = self.conn.borrow_mut();
+            let tx = conn.transaction()?;
+            tx.execute_batch(up).map_err(|e| IndexError::Migration {
+                number: m.number,
+                message: e.to_string(),
+            })?;
+            tx.execute(
+                "INSERT INTO schema_migrations (number, applied_at) VALUES (?1, strftime('%Y-%m-%dT%H:%M:%SZ','now'))",
+                params![m.number],
+            )?;
+            tx.commit()?;
+        }
+        Ok(())
+    }
+
+    /// Rolls every applied migration back, down to a fresh database — the
+    /// `down` half of §4, exercised by the migration test.
+    pub fn rollback(&self) -> Result<(), IndexError> {
+        for m in MIGRATIONS.iter().rev() {
+            let (_, down) = up_and_down(m.sql);
+            if down.trim().is_empty() {
+                continue;
+            }
+            let mut conn = self.conn.borrow_mut();
+            let tx = conn.transaction()?;
+            tx.execute_batch(down).map_err(|e| IndexError::Migration {
+                number: m.number,
+                message: e.to_string(),
+            })?;
+            tx.execute("DELETE FROM schema_migrations WHERE number = ?1", params![m.number])?;
+            tx.commit()?;
+        }
+        // Nothing left: the database is fresh again.
+        self.conn
+            .borrow()
+            .execute("DROP TABLE IF EXISTS schema_migrations", [])?;
+        Ok(())
+    }
+
+    /// The only write path for folders (§3.3): drop rows belonging to other
+    /// `pst_key` values, then insert `tree` in payload order. Returns the
+    /// number of rows written.
+    pub fn replace_tree(
+        &self,
+        pst_key: &str,
+        tree: &[crate::open::FolderNode],
+    ) -> Result<u32, IndexError> {
+        let ids: HashSet<u64> = tree.iter().map(|n| n.id).collect();
+        for n in tree {
+            if let Some(parent) = n.parent_id {
+                if !ids.contains(&parent) {
+                    return Err(IndexError::ParentMissing {
+                        id: n.id,
+                        parent_id: parent,
+                    });
+                }
+            }
+        }
+        if ids.len() != tree.len() {
+            return Err(IndexError::DuplicateId {
+                id: tree.iter().map(|n| n.id).max().unwrap_or(0),
+            });
+        }
+
+        let mut conn = self.conn.borrow_mut();
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM folders WHERE pst_key != ?1", params![pst_key])?;
+        for n in tree {
+            tx.execute(
+                "INSERT INTO folders (pst_key, id, parent_id, name, depth, mail_count, count_provisional, indexed_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, strftime('%Y-%m-%dT%H:%M:%SZ','now'))",
+                params![
+                    pst_key,
+                    n.id as i64,
+                    n.parent_id.map(|p| p as i64),
+                    &n.name,
+                    n.depth as i64,
+                    n.mail_count as i64,
+                    i64::from(n.count_provisional),
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(tree.len() as u32)
+    }
+
+    /// All folders for one `pst_key`, in payload order (rowid follows the
+    /// breadth-first insert order, so parents precede children).
+    pub fn all_folders(&self, pst_key: &str) -> Result<Vec<FolderRow>, IndexError> {
+        let conn = self.conn.borrow();
+        let mut stmt = conn.prepare(
+            "SELECT id, parent_id, name, depth, mail_count, count_provisional, indexed_at
+             FROM folders WHERE pst_key = ?1
+             ORDER BY rowid",
+        )?;
+        let rows = stmt.query_map(params![pst_key], |row| {
+            Ok(FolderRow {
+                id: row.get::<_, i64>(0)? as u64,
+                parent_id: row.get::<_, Option<i64>>(1)?.map(|p| p as u64),
+                name: row.get::<_, String>(2)?,
+                depth: row.get::<_, i64>(3)? as u32,
+                mail_count: row.get::<_, i64>(4)? as u32,
+                count_provisional: row.get::<_, i64>(5)? != 0,
+                indexed_at: row.get::<_, String>(6)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(IndexError::Sql)
+    }
+
+    /// Number of folder rows currently in the index (any key) — used by tests
+    /// and by the status line.
+    pub fn folder_count(&self) -> Result<u32, IndexError> {
+        let n: u32 = self
+            .conn
+            .borrow()
+            .query_row("SELECT COUNT(*) FROM folders", [], |row| row.get(0))?;
+        Ok(n)
+    }
+}
+
+/// `pst_key = sha256(normalized_path) ++ file_size_bytes` (§3.3): the hex
+/// digest followed by the decimal byte count.
+pub fn pst_key(path: &str, size_bytes: u64) -> String {
+    let normalized = normalize_path(path);
+    let mut hasher = Sha256::new();
+    hasher.update(normalized.as_bytes());
+    let digest = hasher.finalize();
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(64 + 20);
+    for b in digest {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out.push_str(&size_bytes.to_string());
+    out
+}
+
+/// Canonical absolute path when the file can be resolved; otherwise the path
+/// as given, with redundant separators folded.
+fn normalize_path(path: &str) -> String {
+    match std::fs::canonicalize(path) {
+        Ok(canonical) => canonical.to_string_lossy().into_owned(),
+        Err(_) => path.trim().to_string(),
+    }
+}

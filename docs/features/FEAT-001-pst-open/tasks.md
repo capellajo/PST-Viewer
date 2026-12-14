@@ -13,7 +13,7 @@ Order is dependency order: fixtures/schema → domain → contract → wiring �
   - **Design:** §5.1, §3.2 error table; plan §6 foundations (fixture corpus).
   - **Cites:** NFR-MNT-001, NFR-REL-002 (corpus is the proof vehicle), FR-FILE-003.
 
-- [ ] **2. Migration 0001 and the folder store**
+- [x] **2. Migration 0001 and the folder store**
   - **Does:** add `index/migrations/0001_folders.sql` (up/down) exactly as in §4; implement `FolderStore` with `replace_tree` and `all_folders`, pst_key-scoped.
   - **Done when:** the migration applies cleanly up and down on a fresh DB, and `replace_tree` inserts a 3-node nested fixture tree that `all_folders` returns parent-first; rows for a different `pst_key` are not returned. *(demonstration for the migration; behaviour tests for the store.)*
   - **Design:** §3.3, §4, decisions D-002, D-003.
