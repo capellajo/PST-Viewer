@@ -8,9 +8,25 @@
 
 #include "open_controller.h"
 #include "shell_window.h"
+#include "theme.h"
 
 int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
+
+    /* design.md §2: docs/tokens.json is the binding source of truth; the
+     * stylesheet is generated from it at runtime (FR-SET-002: PST_THEME
+     * selects the light/dark role set, the roles stay the same). */
+    Tokens tokens;
+#ifdef TOKENS_PATH
+    Tokens::load(QStringLiteral(TOKENS_PATH), tokens);
+#endif
+    ThemeRole role = Light;
+    if (const char* theme = getenv("PST_THEME"); theme && QString(theme) == QStringLiteral("dark")) {
+        role = Dark;
+    }
+    if (tokens.valid()) {
+        applyTheme(&app, tokens, role);
+    }
 
     QString dataDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     if (dataDir.isEmpty()) {
@@ -25,7 +41,7 @@ int main(int argc, char* argv[]) {
     }
 
     OpenController controller((dataDir + "/open.log").toStdString());
-    ShellWindow window(controller);
+    ShellWindow window(controller, tokens, role);
     window.show();
 
     return app.exec();

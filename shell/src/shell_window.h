@@ -11,13 +11,16 @@
 #include <QAction>
 #include <QLabel>
 #include <QMainWindow>
+#include <QSplitter>
+#include <QToolBar>
 #include <QTreeView>
 
 #include "open_controller.h"
+#include "theme.h"
 
 class ShellWindow : public QMainWindow {
 public:
-    explicit ShellWindow(OpenController& controller);
+    ShellWindow(OpenController& controller, const Tokens& tokens, ThemeRole role);
 
     /* State accessors the done-when checks run against. */
     QString bannerText() const { return bannerLabel_->text(); }
@@ -26,6 +29,14 @@ public:
     bool treeVisible() const { return treeView_->isVisible(); }
     QString statusText() const { return statusLabel_->text(); }
 
+    /* Region geometry (ui-design SCR-DESK-003) for the T7 width checks. */
+    int treePaneWidth() const { return treePane_->width(); }
+    int treePaneMinimum() const { return treePane_->minimumWidth(); }
+    int listPaneMinimum() const { return listPane_->minimumWidth(); }
+    int detailPaneMinimum() const { return detailPane_->minimumWidth(); }
+    int toolbarWidgetHeight() const { return toolbar_->height(); }
+    QTreeView* treeView() { return treeView_; }
+
 protected:
     void dropEvent(QDropEvent* event) override;
 
@@ -33,6 +44,13 @@ private:
     void refresh();
 
     OpenController& controller_;
+    const Tokens& tokens_;
+    ThemeRole role_;
+    QToolBar* toolbar_;
+    QSplitter* splitter_;
+    QWidget* treePane_;
+    QWidget* listPane_;
+    QWidget* detailPane_;
     QAction* openAction_;
     QLabel* bannerLabel_;
     QLabel* placeholderLabel_;

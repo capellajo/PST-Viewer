@@ -69,7 +69,8 @@ const std::vector<QString> kErrorKeys = {
  * window-level wiring (AC-04, AC-06) is still exercised. */
 class ShellWindowProbe : public ShellWindow {
 public:
-    explicit ShellWindowProbe(OpenController& controller) : ShellWindow(controller) {}
+    ShellWindowProbe(OpenController& controller, const Tokens& tokens, ThemeRole role)
+        : ShellWindow(controller, tokens, role) {}
     void simulateDrop(QDropEvent* event) { dropEvent(event); }
 };
 
@@ -178,7 +179,9 @@ void TestOpenController::windowSurvivesError() {
     QVERIFY(dir.isValid());
     OpenController controller((dir.path() + "/open.log").toStdString());
 
-    ShellWindowProbe window(controller);
+    Tokens tokens;
+    QVERIFY(Tokens::load(QStringLiteral(TOKENS_PATH), tokens));
+    ShellWindowProbe window(controller, tokens, Light);
     window.show();
     QVERIFY(window.isVisible());
 

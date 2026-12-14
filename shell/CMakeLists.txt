@@ -30,8 +30,12 @@ add_executable(pstshell
     src/open_controller.cpp
     src/folder_tree_model.cpp
     src/shell_window.cpp
+    src/theme.cpp
+    src/folder_tree_delegate.cpp
 )
 target_include_directories(pstshell PRIVATE "${REPO_ROOT}/binding/include")
+target_compile_definitions(pstshell PRIVATE
+    TOKENS_PATH="${REPO_ROOT}/docs/tokens.json")
 target_link_libraries(pstshell PRIVATE Qt6::Widgets "${PSTCORE_STATIC}" pthread)
 
 add_executable(test_open_controller
@@ -39,11 +43,33 @@ add_executable(test_open_controller
     src/open_controller.cpp
     src/folder_tree_model.cpp
     src/shell_window.cpp
+    src/theme.cpp
+    src/folder_tree_delegate.cpp
 )
 target_include_directories(test_open_controller PRIVATE "${REPO_ROOT}/binding/include")
 target_compile_definitions(test_open_controller PRIVATE
-    FIXTURES_DIR="${REPO_ROOT}/tests/fixtures")
+    FIXTURES_DIR="${REPO_ROOT}/tests/fixtures"
+    TOKENS_PATH="${REPO_ROOT}/docs/tokens.json")
 target_link_libraries(test_open_controller PRIVATE
     Qt6::Test Qt6::Widgets "${PSTCORE_STATIC}" pthread)
 
 add_test(NAME open_controller COMMAND test_open_controller)
+
+# T7: the render check proves the shell paints the token values, not a
+# hand-written style copy (QT_QPA_PLATFORM=offscreen for headless grabs).
+add_executable(test_token_rendering
+    tests/test_token_rendering.cpp
+    src/open_controller.cpp
+    src/folder_tree_model.cpp
+    src/shell_window.cpp
+    src/theme.cpp
+    src/folder_tree_delegate.cpp
+)
+target_include_directories(test_token_rendering PRIVATE "${REPO_ROOT}/binding/include")
+target_compile_definitions(test_token_rendering PRIVATE
+    FIXTURES_DIR="${REPO_ROOT}/tests/fixtures"
+    TOKENS_PATH="${REPO_ROOT}/docs/tokens.json")
+target_link_libraries(test_token_rendering PRIVATE
+    Qt6::Test Qt6::Widgets "${PSTCORE_STATIC}" pthread)
+
+add_test(NAME token_rendering COMMAND test_token_rendering)

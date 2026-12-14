@@ -1,19 +1,28 @@
 #include "shell_window.h"
 
 #include <QDropEvent>
+#include <QSplitter>
+#include <QStyle>
 #include <QStatusBar>
 #include <QToolBar>
 #include <QVBoxLayout>
 
+#include "folder_tree_delegate.h"
 #include "messages.h"
 
-ShellWindow::ShellWindow(OpenController& controller) : controller_(controller) {
+ShellWindow::ShellWindow(OpenController& controller, const Tokens& tokens, ThemeRole role)
+    : controller_(controller), tokens_(tokens), role_(role) {
     setWindowTitle(QStringLiteral("PST Viewer"));
     setAcceptDrops(true);
 
-    QToolBar* toolbar = addToolBar(QStringLiteral("Datei"));
+    /* ui-design SCR-DESK-003: toolbar 48 px — composed from tokens
+     * (design.md §3; §8 escalation 2), never a literal. */
+    toolbar_ = addToolBar(QStringLiteral("Datei"));
+    if (tokens_.toolbarHeight() > 0) {
+        toolbar_->setFixedHeight(tokens_.toolbarHeight());
+    }
     openAction_ = new QAction(QStringLiteral("Öffnen"), this);
-    toolbar->addAction(openAction_);
+    toolbar_->addAction(openAction_);
     QObject::connect(openAction_, &QAction::triggered, this, [this]() {
         openAction_->setEnabled(false);  /* disabled while opening (ui-design §3) */
         controller_.openViaDialog();
@@ -21,26 +30,58 @@ ShellWindow::ShellWindow(OpenController& controller) : controller_(controller) {
         refresh();
     });
 
-    QWidget* central = new QWidget(this);
-    QVBoxLayout* layout = new QVBoxLayout(central);
+    /* Three regions: tree (treeWidth, bounded by treeMin/treeMax), list and
+     * detail as empty placeholders at listMin/detailMin (FEAT-001 renders no
+     * mail content yet — FR-IF-UI-001's pane skeleton). */
+    splitter_ = new QSplitter(Qt::Horizontal, this);
+
+    treePane_ = new QWidget(splitter_);
+    treePane_->setObjectName(QStringLiteral("tree-pane"));
+    treePane_->setMinimumWidth(tokens_.dimension("size.layout", "treeMin"));
+    treePane_->setMaximumWidth(tokens_.dimension("size.layout", "treeMax"));
+    QVBoxLayout* treeLayout = new QVBoxLayout(treePane_);
 
     /* Banner sits inside the tree region and never auto-dismisses (U-005). */
-    bannerLabel_ = new QLabel(central);
+    bannerLabel_ = new QLabel(treePane_);
     bannerLabel_->setWordWrap(true);
     bannerLabel_->hide();
 
-    placeholderLabel_ = new QLabel(QString::fromStdString(messages::emptyTree()), central);
-    treeView_ = new QTreeView(central);
+    placeholderLabel_ = new QLabel(QString::fromStdString(messages::emptyTree()), treePane_);
+    placeholderLabel_->setObjectName(QStringLiteral("placeholder"));
+
+    treeView_ = new QTreeView(treePane_);
     treeView_->setModel(&controller_.model());
+    treeView_->setItemDelegate(new FolderTreeDelegate(tokens_, role_));
     treeView_->hide();
 
-    layout->addWidget(bannerLabel_);
-    layout->addWidget(placeholderLabel_);
-    layout->addWidget(treeView_);
-    setCentralWidget(central);
+    treeLayout->addWidget(bannerLabel_);
+    treeLayout->addWidget(placeholderLabel_);
+    treeLayout->addWidget(treeView_);
+
+    listPane_ = new QWidget(splitter_);
+    listPane_->setObjectName(QStringLiteral("list-pane"));
+    listPane_->setMinimumWidth(tokens_.dimension("size.layout", "listMin"));
+
+    detailPane_ = new QWidget(splitter_);
+    detailPane_->setObjectName(QStringLiteral("detail-pane"));
+    detailPane_->setMinimumWidth(tokens_.dimension("size.layout", "detailMin"));
+
+    /* The tree pane takes exactly treeWidth and no slack; list and detail
+     * share whatever width the window leaves. */
+    splitter_->setStretchFactor(0, 0);  /* tree keeps its nominal width */
+    splitter_->setStretchFactor(1, 1);
+    splitter_->setStretchFactor(2, 1);
+    splitter_->setSizes({tokens_.dimension("size.layout", "treeWidth"),
+                         tokens_.dimension("size.layout", "listMin"),
+                         tokens_.dimension("size.layout", "detailMin")});
+
+    setCentralWidget(splitter_);
 
     statusLabel_ = new QLabel(controller_.statusText(), this);
     statusBar()->addWidget(statusLabel_);
+    if (tokens_.statusBarHeight() > 0) {
+        statusBar()->setFixedHeight(tokens_.statusBarHeight());
+    }
 
     refresh();
 }
@@ -54,6 +95,15 @@ void ShellWindow::dropEvent(QDropEvent* event) {
 
 void ShellWindow::refresh() {
     if (controller_.bannerKind() != OpenController::None) {
+        /* The generated QSS styles #banner-error / #banner-warning — the role
+         * picks the semantic token pair, the values come from tokens.json. */
+        bannerLabel_->setObjectName(controller_.bannerKind() == OpenController::Error
+                                     ? QStringLiteral("banner-error")
+                                     : QStringLiteral("banner-warning"));
+        /* Qt polishes a widget's style when it is created, so an object-name
+         * change afterwards does not re-run the QSS name selectors on its own;
+         * without this re-polish the banner stays unstyled. */
+        bannerLabel_->style()->polish(bannerLabel_);
         bannerLabel_->setText(controller_.bannerText());
         bannerLabel_->show();
     } else {
