@@ -1,4 +1,5 @@
 target/
+shell/build/
 # The >1 GB variant is generated on demand from the nested base by
 # `gen-fixtures --huge` (tasks.md T1); it is not committed.
 tests/fixtures/huge.pst

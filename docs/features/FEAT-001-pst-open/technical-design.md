@@ -159,7 +159,7 @@ impl FolderStore {
 ```
 
 - `pst_key` is a stable identity for the opened file: `sha256(normalized_path) ++ file_size_bytes`. It scopes every row so a leftover row from a previously opened PST can never be confused with the current one (the full clear-on-switch is FEAT-003 / FR-BROW-008).
-- `replace_tree` is the **only** write path for folders in FEAT-001: it deletes rows for other `pst_key` values, then inserts the tree in payload order.
+- `replace_tree` is the **only** write path for folders in FEAT-001: it clears the index — every row of other `pst_key` values, then this key's own rows — before inserting the tree in payload order, so re-opening the same file replaces rather than collides (§8 escalation 1).
 - `pst_open` returns the tree payload; the shell calls `replace_tree` and renders from the payload, not from SQLite, in FEAT-001 (ADR-004: writes and reads stay decoupled; the tree is small enough to render directly).
 
 ### 3.4 Log record for an open attempt
@@ -298,11 +298,13 @@ Each is what acceptance-verification will later check.
 
 ## 8. Escalations & open items
 
-**Escalations filed: none.** The schema change lives entirely inside the `folders` entity the architecture's Index & Search container already owns (ADR-003). No new entity, no ownership change, no consistency-boundary crossing. The read-only guarantee, error-as-value rule and chunked-read ceiling all trace to existing ADRs.
+No escalation reached the schema or the acceptance criteria: the change lives entirely inside the `folders` entity the architecture's Index & Search container already owns (ADR-003). No new entity, no ownership change, no consistency-boundary crossing. The read-only guarantee, error-as-value rule and chunked-read ceiling all trace to existing ADRs.
+
+**Escalation 1 — `replace_tree` semantics (§3.3). Resolved in code.** As written, the only write path deleted rows for *other* `pst_key` values. §5.3 has `openPst` call `replace_tree` on every successful open, and AC-04 opens the same file twice (dialog, then drag & drop), so the second payload collided with `PRIMARY KEY (pst_key, id)`. Demonstrated: `tests/folder_store.rs::replace_tree_is_scoped_to_its_pst_key` (re-replace of one key) and `tests/index_seam.rs` (second write of the same pst). Resolution: the write clears this key's own rows as well — §3.3 amended accordingly; the contract signature, the schema and every acceptance criterion are unchanged. Owner: feature-implementation.
 
 Open items the loop cannot resolve alone:
 
-1. **Toolchain is absent on this machine** (`cargo`, `rustc`, `cmake`, `qmake` not installed; only `g++`). ADR-008 explicitly reserved this. Task 1 cannot be *executed* here — it needs either the toolchain installed or the CI runners as the build target. This is a scaffolding prerequisite, not a design defect: **owner = the person running project-scaffolding**, resume by installing the toolchain or pointing the build at CI.
+1. **Toolchain gap — resolved on this machine.** `cargo`/`rustc` were available from the start (under `~/.cargo/bin`, not on `PATH`); `cmake` and the Qt 6.10 dev headers now are too, so the shell and its QTest suite compile and run locally (`qmake` still absent — CMake is the build path §5.3 uses). No CI runners exist yet, so that alternative remains unused. Status change only; no design content is affected.
 2. **MS-PST offsets and the folder-name source need fixture confirmation.** The public spec is the only reference and real files vary (§11). The design isolates the walk and name extraction so a correction is a one-function change; the first implementation task against real fixtures is where this is settled. Owner: feature-implementation.
 3. **Provisional-count wording** (plan §7 gap) is a UI decision, not a technical one; the flag exists, the wording belongs to ui-design.
 4. **Skeleton-scope ownership.** Plan §2 says the walking skeleton precedes FEAT-001, but no `docs/features/` or scaffolding notes exist. Task 1 here is the FEAT-001-relevant slice of that skeleton; if project-scaffolding runs separately, its output must match §3/§4 of this design.

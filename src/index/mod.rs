@@ -208,7 +208,12 @@ impl FolderStore {
 
         let mut conn = self.conn.borrow_mut();
         let tx = conn.transaction()?;
+        // "Replace" has to clear this key's own rows too: §5.3 makes
+        // openPst call replace_tree on every successful open, and AC-04 opens
+        // the same file twice (dialog then drop). Without this the PRIMARY KEY
+        // (pst_key, id) rejects the second payload (see design §3.3 amendment).
         tx.execute("DELETE FROM folders WHERE pst_key != ?1", params![pst_key])?;
+        tx.execute("DELETE FROM folders WHERE pst_key = ?1", params![pst_key])?;
         for n in tree {
             tx.execute(
                 "INSERT INTO folders (pst_key, id, parent_id, name, depth, mail_count, count_provisional, indexed_at)
@@ -260,6 +265,26 @@ impl FolderStore {
             .query_row("SELECT COUNT(*) FROM folders", [], |row| row.get(0))?;
         Ok(n)
     }
+}
+
+/// The seam §5.3 needs: `OpenController` calls `replace_tree` on every
+/// successful open. §3.2 exports no store function and §2 rule 3 keeps every
+/// index write in the store module, so the write happens here, in Rust,
+/// reached from `pst_open`'s Ok arm — the bridge stays logic-free (§3.2 rule 5).
+///
+/// The database path is the env var `PST_INDEX_DB` (the design fixes none;
+/// the shell sets it at startup — see `shell/src/main.cpp`). Unset means
+/// "no index configured" and the write is an explicit no-op. A failing write
+/// never fails the open: §5.3 renders from the payload, not SQLite (ADR-004),
+/// so an index hiccup must not change the visible outcome.
+pub fn index_tree_on_open(path: &str, tree: &[crate::open::FolderNode]) -> Result<u32, IndexError> {
+    let db = match std::env::var("PST_INDEX_DB") {
+        Ok(v) if !v.trim().is_empty() => v,
+        _ => return Ok(0),
+    };
+    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let store = FolderStore::open(&db)?;
+    store.replace_tree(&pst_key(path, size), tree)
 }
 
 /// `pst_key = sha256(normalized_path) ++ file_size_bytes` (§3.3): the hex

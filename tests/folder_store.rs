@@ -117,6 +117,11 @@ fn replace_tree_is_scoped_to_its_pst_key() {
     store.replace_tree(&clean_key, &nested_tree()).expect("first key");
     store.replace_tree(&nested_key, &nested_tree()).expect("second key");
 
+    // Replacing the *same* key again must replace, not duplicate: §5.3 calls
+    // replace_tree on every successful open and AC-04 opens one file twice.
+    store.replace_tree(&nested_key, &nested_tree())
+        .expect("re-open of the same pst_key");
+
     // only the second key's rows survive: replace_tree drops other keys (§3.3)
     assert_eq!(store.folder_count().unwrap(), 3);
     assert!(

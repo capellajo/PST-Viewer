@@ -160,6 +160,14 @@ extern "C" fn pst_open(path: *const u8, out: *mut PstOpenResultAbi) -> i32 {
         };
         match open(text) {
             Ok(outcome) => {
+                // §5.3: OpenController indexes the tree on success. §3.2 has no
+                // store export and rule 5 keeps logic in Rust, so the write
+                // enters through this Rust seam (PST_INDEX_DB-gated). A store
+                // failure is logged to stderr but never fails the open — the
+                // shell renders from the payload (ADR-004).
+                if let Err(e) = crate::index::index_tree_on_open(text, &outcome.tree) {
+                    eprintln!("pstcore: index write failed: {e}");
+                }
                 marshal(unsafe { &mut *out }, outcome.handle, &outcome.tree, outcome.flags);
                 unsafe { (*out).code = PST_OK };
                 PST_OK
