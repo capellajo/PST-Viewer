@@ -1,0 +1,11 @@
+[package]
+name = "pstcore"
+version = "0.1.0"
+edition = "2021"
+
+# Fixture generator per tasks.md T1: the writer lives literally under
+# tests/fixtures/gen/ and is built as a bin target so cargo can run and
+# test it (integration smoke test uses CARGO_BIN_EXE_gen-fixtures).
+[[bin]]
+name = "gen-fixtures"
+path = "tests/fixtures/gen/gen.rs"
