@@ -72,11 +72,12 @@ Order is dependency order: fixtures/schema → domain → contract → wiring �
   - **Build-recipe gotcha recorded (not a Rust defect):** an initial second-open collision (`UNIQUE constraint failed: folders.pst_key, folders.id`) was *not* a regression in `replace_tree` — the shell had linked a stale `target/release/libpstcore.a`. Plain `cargo build --release` produces only the rlib; the staticlib must be regenerated with `cargo rustc --release --lib --crate-type staticlib` (Cargo.toml declares no crate-type). After regenerating and relinking, three consecutive opens of `nested.pst` against a fresh index DB write exactly 5 rows (root + 4 folders) with no `index write failed` lines on stderr.
   - **Deferred done-when clause:** "on both CI targets (Ubuntu LTS, Windows 10+)" cannot be demonstrated here — no CI runners exist (design §8 open item 1; environment note at the top). The journey itself is fully headless and target-independent (offscreen platform, fixture paths injected, no network, no Outlook); execution on the two machines is carried to task 10.
 
-- [ ] **9. Performance measurement for the open path**
+- [x] **9. Performance measurement for the open path**
   - **Does:** instrument peak RSS and elapsed time for structure-only open of the >1 GB fixture.
   - **Done when:** the measurement is recorded in the feature folder and shows peak extra RSS < 1 GB and open elapsed < 5 s on reference hardware; if either fails, the numbers and the offending module are written up rather than tuned silently.
   - **Design:** §5.1 caps, D-006; AC-03/AC-09.
   - **Cites:** NFR-PERF-001, NFR-PERF-003, architecture §11 (1 GB ceiling risk).
+  - **Demonstration (run, not asserted):** recorded in `perf-measurement.md` (this folder). Real `pstshell` on `huge.pst` (1 073 745 920 B), `VmHWM` sampled every 50 ms: peak 62 060 kB vs. 57 128 kB baseline → **≈ 4.8 MB extra RSS** (< 1 GB, ~200× headroom); log-recorded open `elapsed_ms=34` (< 5 s), full journey including Qt startup and first paint 99 ms wall. Both bounds pass, so no write-up of a failure is owed; the headroom is explained by the §5.1 bounded walk (≤ 2 MiB read, no file mapping).
 
 - [ ] **10. Verification pass**
   - **Does:** run the feature's tests, coverage gate, and CI on both targets; check every AC in §6 against observed behaviour; reconcile the skeleton-scope divergence (D-004).
