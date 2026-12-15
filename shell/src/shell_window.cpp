@@ -1,6 +1,9 @@
 #include "shell_window.h"
 
+#include <functional>
+
 #include <QDropEvent>
+#include <QHeaderView>
 #include <QSplitter>
 #include <QStyle>
 #include <QStatusBar>
@@ -52,6 +55,7 @@ ShellWindow::ShellWindow(OpenController& controller, const Tokens& tokens, Theme
     treeView_ = new QTreeView(treePane_);
     treeView_->setModel(&controller_.model());
     treeView_->setItemDelegate(new FolderTreeDelegate(tokens_, role_));
+    treeView_->header()->hide();  /* ui-design SCR-DESK-003: no column-header row */
     treeView_->hide();
 
     treeLayout->addWidget(bannerLabel_);
@@ -76,6 +80,16 @@ ShellWindow::ShellWindow(OpenController& controller, const Tokens& tokens, Theme
                          tokens_.dimension("size.layout", "detailMin")});
 
     setCentralWidget(splitter_);
+
+    /* ui-design §13 composition: the body needs treeWidth + listMin + detailMin
+     * of width. At Qt's default window size the splitter would squeeze the tree
+     * pane below treeMin and clip the Count column out of the tree viewport,
+     * so the window starts at the composition's minimum. */
+    resize(tokens_.dimension("size.layout", "treeWidth")
+         + tokens_.dimension("size.layout", "listMin")
+         + tokens_.dimension("size.layout", "detailMin"),
+         tokens_.toolbarHeight() + tokens_.statusBarHeight()
+         + tokens_.dimension("size.control", "rowHeight") * 8);
 
     statusLabel_ = new QLabel(controller_.statusText(), this);
     statusBar()->addWidget(statusLabel_);
@@ -114,6 +128,22 @@ void ShellWindow::refresh() {
     const bool hasFolders = controller_.model().rowCount() > 0;
     treeView_->setVisible(hasFolders);
     placeholderLabel_->setVisible(!hasFolders);
+    /* ui-design §4: nesting is communicated through indentation, rows are
+     * click-to-toggle — so a freshly opened tree is unfolded to its loaded
+     * state, making AC-02's parent/child pair *visible* without a click.
+     * Recursion is bounded by §4's walk limit (≤ 200 loaded rows). */
+    if (hasFolders) {
+        auto& model = controller_.model();
+        std::function<void(const QModelIndex&)> unfold = [&](const QModelIndex& idx) {
+            treeView_->expand(idx);
+            for (int row = 0; row < model.rowCount(idx); ++row) {
+                unfold(model.index(row, 0, idx));
+            }
+        };
+        for (int row = 0; row < model.rowCount(); ++row) {
+            unfold(model.index(row, 0));
+        }
+    }
     if (!hasFolders) {
         placeholderLabel_->setText(
             controller_.pstName().isEmpty()

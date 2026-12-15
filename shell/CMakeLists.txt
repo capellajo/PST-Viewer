@@ -73,3 +73,18 @@ target_link_libraries(test_token_rendering PRIVATE
     Qt6::Test Qt6::Widgets "${PSTCORE_STATIC}" pthread)
 
 add_test(NAME token_rendering COMMAND test_token_rendering)
+
+# T8: the thin E2E journey launches the *built* pstshell binary through the
+# §8-escalation-3 automation seam and asserts painted pixels + the log record.
+# It never links the core itself — it tests the shipped artifact.
+add_executable(e2e_journey
+    tests/e2e_journey.cpp
+    src/theme.cpp
+)
+target_compile_definitions(e2e_journey PRIVATE
+    PSTSHELL_BIN="${CMAKE_BINARY_DIR}/pstshell"
+    FIXTURES_DIR="${REPO_ROOT}/tests/fixtures"
+    TOKENS_PATH="${REPO_ROOT}/docs/tokens.json")
+target_link_libraries(e2e_journey PRIVATE Qt6::Test Qt6::Widgets)
+
+add_test(NAME e2e_journey COMMAND e2e_journey)

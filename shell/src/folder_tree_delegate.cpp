@@ -74,12 +74,13 @@ void FolderTreeDelegate::paint(QPainter* painter, const QStyleOptionViewItem& op
 /* Qt 6 declares sizeHint pure virtual — there is no base implementation to
  * delegate to — so the row metric is composed from tokens: height is
  * size.control.rowHeight, width is the glyphs the column needs plus the
- * in-pane padding (or whatever width the view already offers). */
-QSize FolderTreeDelegate::sizeHint(const QStyleOptionViewItem& option,
+ * in-pane padding. Returning the full option.rect.width() here would make
+ * the Name column swallow the pane and clip the Count column out of
+ * existence — QTreeView gives the last column the leftover width, which is
+ * exactly the ui-design §4 layout (name left, muted count right). */
+QSize FolderTreeDelegate::sizeHint(const QStyleOptionViewItem&,
                                    const QModelIndex& index) const {
     const QFont& font = index.column() == FolderTreeModel::Count ? countFont_ : nameFont_;
     const int content = QFontMetrics(font).horizontalAdvance(index.data(Qt::DisplayRole).toString());
-    const int minimum = content + 2 * padding_;
-    const int width = option.rect.width() > minimum ? option.rect.width() : minimum;
-    return QSize(width, rowHeight_);
+    return QSize(content + 2 * padding_, rowHeight_);
 }
