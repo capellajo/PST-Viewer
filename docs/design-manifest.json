@@ -57,20 +57,26 @@
       },
       "states": {
         "covered": ["default", "error", "cancelled"],
-        "gaps": [
-          "replacing an already-open PST (FR-FILE-007) — FEAT-003; would use §4 Dialog's overwrite-confirmation pattern"
-        ],
-        "supplements": []
+        "gaps": [],
+        "supplements": [
+          {
+            "state": "default",
+            "strategy": "code-native",
+            "source": "features/FEAT-003-indexing/ui-design.md#scr-desk-002--pst-öffnen-dialog"
+          }
+        ]
       },
       "contract_bindings": [
         "pst_open(const char* path, pst_open_result* out) — technical-design.md §3.2 (path from the picker)",
-        "OpenController::openPst(path) — technical-design.md §5.3"
+        "OpenController::openPst(path) — technical-design.md §5.3",
+        "OpenController::closeCurrent() funnel before pst_open — features/FEAT-003-indexing/technical-design.md §5, D-115 (FR-FILE-007: replace is direct, no confirmation dialog)"
       ],
       "conformance": {
         "result": "corrected",
         "corrections": [
           "picker is the OS-native file dialog per ux-foundations B4, so §4 Dialog's scrim/radius/shadow are recorded as not applicable rather than force-applied; the platform fallback panel uses §4 Dialog exactly",
-          "error banner is rendered in the app shell, not in OS chrome"
+          "error banner is rendered in the app shell, not in OS chrome",
+          "FEAT-003 gap 'replacing an already-open PST (FR-FILE-007) — FEAT-003' closed: the swap is silent per FR-FILE-007; §4 Dialog's overwrite-confirmation pattern recorded as not applicable (the spec defines no consent-requiring overwrite)"
         ],
         "escalations": []
       },
@@ -89,8 +95,7 @@
       "states": {
         "covered": ["default", "loading", "error", "partial", "empty"],
         "gaps": [
-          "list and detail regions are placeholders in FEAT-001 — content, sorting, pagination (FR-BROW-002/003/006) come with FEAT-004",
-          "determinate indexing progress bar (FR-FILE-002) — FEAT-003"
+          "list and detail regions are placeholders in FEAT-001 — content, sorting, pagination (FR-BROW-002/003/006) come with FEAT-004"
         ],
         "supplements": [
           {
@@ -102,6 +107,11 @@
             "state": "empty",
             "strategy": "code-native",
             "source": "features/FEAT-002-open-error-paths/ui-design.md#scr-desk-003--browser-ansicht"
+          },
+          {
+            "state": "loading",
+            "strategy": "code-native",
+            "source": "features/FEAT-003-indexing/ui-design.md#scr-desk-003--browser-ansicht"
           }
         ]
       },
@@ -110,7 +120,10 @@
         "pst_result_free(pst_open_result* out) — technical-design.md §3.2 (tree data lifetime)",
         "FolderStore::replace_tree / all_folders — technical-design.md §3.3, §5.3 (tree model backing the region)",
         "flags bit 1 (DAMAGED) + pst_folder.damaged byte — features/FEAT-002-open-error-paths/technical-design.md §3.1, §3.2 (warning banner, per-node marker, D-105)",
-        "damagedWarning() message row + status-bar ratio — features/FEAT-002-open-error-paths/technical-design.md §3.3, §5"
+        "damagedWarning() message row + status-bar ratio — features/FEAT-002-open-error-paths/technical-design.md §3.3, §5",
+        "pst_index_progress / pst_index_cancel — features/FEAT-003-indexing/technical-design.md §3.3 (determinate progress strip, „Abbrechen“, D-114 poll cadence)",
+        "pst_folder_snapshot → FolderTreeModel::applySnapshot — features/FEAT-003-indexing/technical-design.md §3.3, §5 (in-place patch, counts never decrease, FR-BROW-004)",
+        "progressText/indexingDone/indexingAborted/indexingFailed rows — features/FEAT-003-indexing/technical-design.md §3.4 (status-bar terminal line)"
       ],
       "conformance": {
         "result": "corrected",
@@ -119,7 +132,11 @@
           "compact folder selector: 40 px visual height per §4 with a 44 px hit area per §5",
           "read-state confirmed as 4 px --color-info dot plus the word 'Ungelesen' in the accessible name, never colour alone (design.md §9 gap 5 closed here)",
           "damage marker is a text suffix in existing tokens (--color-text-muted/--text-meta), not a new component or colour-only tint (design.md §5 rule 6); status-bar ratio string composed inside the existing §4 status bar",
-          "FEAT-001 gap 'per-folder damage wording (FR-FILE-005) — FEAT-002' closed by the FEAT-002 partial-state supplement"
+          "FEAT-001 gap 'per-folder damage wording (FR-FILE-005) — FEAT-002' closed by the FEAT-002 partial-state supplement",
+          "progress strip: --color-info fill on --color-info-soft track in the tree-region header — existing tokens, no new token (ui-design U-013)",
+          "„Abbrechen“: 40 px visual height per §4 with a 44 px hit area per §5; plain text button, no icon (design.md §9 gap 2 stands; ui-design U-014)",
+          "indeterminate bar only when mail_estimate == 0 (ui-design U-012) — the §7 'no indeterminate spinner for a countable job' rule holds for every countable state",
+          "FEAT-003 gap 'determinate indexing progress bar (FR-FILE-002) — FEAT-003' closed by the loading supplement; aborted index is a distinct status line, never conflated with the FEAT-002 damaged-file banner (one status line, one banner)"
         ],
         "escalations": ["E-2", "E-3", "E-4"]
       },
