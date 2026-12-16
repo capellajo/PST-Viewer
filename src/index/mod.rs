@@ -7,6 +7,8 @@
 //! durable index behind that payload. The FEAT-003 worker writes mails into
 //! this same store from a spawned thread (D-117).
 
+pub mod worker;
+
 use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -407,13 +409,21 @@ impl FolderStore {
 /// never fails the open: §5.3 renders from the payload, not SQLite (ADR-004),
 /// so an index hiccup must not change the visible outcome.
 pub fn index_tree_on_open(path: &str, tree: &[crate::open::FolderNode]) -> Result<u32, IndexError> {
-    let db = match std::env::var("PST_INDEX_DB") {
-        Ok(v) if !v.trim().is_empty() => v,
-        _ => return Ok(0),
+    let Some(db) = index_db_path() else {
+        return Ok(0);
     };
     let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     let store = FolderStore::open(&db)?;
     store.replace_tree(&pst_key(path, size), tree)
+}
+
+/// The configured index database path, or `None` when none is configured.
+/// `PST_INDEX_DB` unset or blank means "no index" (design §4, D-107).
+pub fn index_db_path() -> Option<String> {
+    match std::env::var("PST_INDEX_DB") {
+        Ok(v) if !v.trim().is_empty() => Some(v),
+        _ => None,
+    }
 }
 
 /// `pst_key = sha256(normalized_path) ++ file_size_bytes` (§3.3): the hex
