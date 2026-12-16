@@ -122,7 +122,10 @@ QString buildQss(const Tokens& tokens, ThemeRole role) {
     qss += QStringLiteral("QToolBar { background: ") + surfaceAlt +
            QStringLiteral("; border-bottom: ") + hair + QStringLiteral(" solid ") +
            borderSoft + QStringLiteral("; }\n");
-    qss += QStringLiteral("QStatusBar { background: ") + surfaceAlt +
+    /* The bar's rule alone does not reach its QLabel child: the generic
+     * QWidget rule would paint the status line surface/text (design.md
+     * "Status bar": surface-alt, muted, micro). Child rule pins it. */
+    qss += QStringLiteral("QStatusBar, QStatusBar QLabel { background: ") + surfaceAlt +
            QStringLiteral("; color: ") + muted +
            QStringLiteral("; font-size: ") + micro + QStringLiteral("; }\n");
     qss += QStringLiteral("#tree-pane { background: ") + surfaceAlt +
