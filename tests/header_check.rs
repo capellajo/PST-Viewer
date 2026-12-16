@@ -11,6 +11,8 @@ use std::path::PathBuf;
 
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
+use std::os::unix::io::AsRawFd;
 
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -172,6 +174,73 @@ fn no_clean_fixture_is_false_positive_encrypted() {
             .unwrap_or_else(|e| panic!("{name} header check said {e:?}, expected a valid head"));
         assert_eq!(info.format_version, 0x13, "{name} version");
         assert_ne!(open_err(path.to_str().unwrap()), Some(PstError::Encrypted), "{name}");
+    }
+}
+
+// FEAT-002 task 4 — the three IO causes of stage 2 (§3.1, D-102, AC-05).
+// `missing_path_maps_to_io_missing` and `permission_denied_maps_to_io_permission`
+// already pin the first two; the third needs a real lock, taken here with the
+// same libc call the probe uses.
+
+#[cfg(unix)]
+#[test]
+fn a_fixture_held_under_an_exclusive_flock_maps_to_io_locked() {
+    let path = temp_dir("flock").join("held.pst");
+    fs::write(&path, fs::read(fixture("nested.pst")).unwrap()).unwrap();
+
+    // The external holder: a separate file description of the same file,
+    // locked exactly the way the probe tests for it.
+    let holder = fs::OpenOptions::new().read(true).open(&path).unwrap();
+    let rc = unsafe { libc::flock(holder.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    assert_eq!(rc, 0, "the test holder must genuinely acquire the lock first");
+
+    let err = open_err(path.to_str().unwrap());
+
+    unsafe { libc::flock(holder.as_raw_fd(), libc::LOCK_UN) };
+    drop(holder);
+
+    assert_eq!(
+        err,
+        Some(PstError::IoLocked),
+        "a held exclusive lock must name the cause, not fall through to Internal"
+    );
+
+    // After the lock is released the same path opens normally: the probe is
+    // non-blocking and does not latch the failure.
+    let outcome = open(path.to_str().unwrap()).expect("the same fixture opens once unlocked");
+    close(outcome.handle);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_probe_never_claims_the_lock_it_tests() {
+    // If the probe kept its LOCK_EX, the second open of the same file from a
+    // different descriptor would be refused and this test would fail.
+    let path = fixture("nested.pst");
+    let first = read::open_read_only(path.to_str().unwrap()).expect("first probe");
+    let second = read::open_read_only(path.to_str().unwrap()).expect("second probe, same file");
+    let outcome = open(path.to_str().unwrap()).expect("open() after two probes");
+    close(outcome.handle);
+    drop(first);
+    drop(second);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_lock_probe_leaves_the_file_byte_identical_and_untouched() {
+    // FEAT-001 AC-07 / FR-FILE-006: the probe adds syscall side-effects, not
+    // writes. Hash and mtime must survive it.
+    for name in ["clean.pst", "nested.pst", "encrypted.pst", "damaged.pst"] {
+        let path = fixture(name);
+        let before_hash = sha256_of(&path);
+        let before_mtime = path.metadata().expect("metadata").modified().expect("mtime");
+
+        drop(read::open_read_only(path.to_str().unwrap()).expect("read-only open with probe"));
+
+        let after_hash = sha256_of(&path);
+        let after_mtime = path.metadata().expect("metadata").modified().expect("mtime");
+        assert_eq!(before_hash, after_hash, "{name} content changed during the probe");
+        assert_eq!(before_mtime, after_mtime, "{name} mtime changed during the probe");
     }
 }
 

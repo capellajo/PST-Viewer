@@ -13,6 +13,8 @@ path = "tests/fixtures/gen/gen.rs"
 [dependencies]
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 sha2 = "0.11.3"
+# FEAT-002 D-102: the non-blocking advisory lock probe in open/read.rs.
+libc = "0.2"
 
 # §3.2 rule 2 proof: the contract suite builds with --features panic-probe so
 # a deliberately panicking Rust path (src/abi.rs pst_probe_panic) can be

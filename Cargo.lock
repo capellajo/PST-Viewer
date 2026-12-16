@@ -156,6 +156,7 @@ dependencies = [
 name = "pstcore"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "rusqlite",
  "sha2",
 ]
