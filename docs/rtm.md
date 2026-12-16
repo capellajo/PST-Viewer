@@ -12,11 +12,11 @@
 | FR-FILE-001 | PST-Datei auswählen → Laden beginnt, Ordnerstruktur wird gezeigt | Must | Active | Stakeholderinterview (Phase 1/2) | UC-001 | ADR-002, features/FEAT-001-pst-open/technical-design.md, features/FEAT-001-pst-open/ui-design.md | FEAT-001 | _TBD_ |
 | FR-FILE-002 | Indexierung im Hintergrund mit Fortschrittsanzeige, Ordner sofort sichtbar | Must | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-004 | FEAT-003 | _TBD_ |
 | FR-FILE-003 | Keine/strukturell unlesbare PST → klare Fehlermeldung, kein Crash | Must | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-002, features/FEAT-001-pst-open/technical-design.md, features/FEAT-001-pst-open/ui-design.md | FEAT-001 | _TBD_ |
-| FR-FILE-004 | Verschlüsselte/passwortgeschützte PST → Unsupported-Meldung | Should | Active | Stakeholderinterview (TBD-003) | UC-001 | ADR-002 | FEAT-002 | _TBD_ |
-| FR-FILE-005 | Truncierte/beschädigte PST → recoverbarer Teil wird gezeigt und markiert | Should | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-002 | FEAT-002 | _TBD_ |
+| FR-FILE-004 | Verschlüsselte/passwortgeschützte PST → Unsupported-Meldung | Should | Active | Stakeholderinterview (TBD-003) | UC-001 | ADR-002, features/FEAT-002-open-error-paths/technical-design.md, features/FEAT-002-open-error-paths/ui-design.md | FEAT-002 | _TBD_ |
+| FR-FILE-005 | Truncierte/beschädigte PST → recoverbarer Teil wird gezeigt und markiert | Should | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-002, features/FEAT-002-open-error-paths/technical-design.md, features/FEAT-002-open-error-paths/ui-design.md | FEAT-002 | _TBD_ |
 | FR-FILE-006 | Geöffnete PST wird nie geschrieben oder verändert | Must | Active | Goal G3 / Read-only-Entscheidung | UC-001, UC-003, UC-005 | ADR-002, features/FEAT-001-pst-open/technical-design.md, features/FEAT-001-pst-open/ui-design.md | FEAT-001 | _TBD_ |
 | FR-FILE-007 | Neue Datei geöffnet → aktuelle Datei wird geschlossen (nur eine PST offen) | Must | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-004 | FEAT-003 | _TBD_ |
-| FR-FILE-008 | Datei nicht zugreifbar → Fehlermeldung mit Ursache | Must | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-002 | FEAT-002 | _TBD_ |
+| FR-FILE-008 | Datei nicht zugreifbar → Fehlermeldung mit Ursache | Must | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-002, features/FEAT-002-open-error-paths/technical-design.md, features/FEAT-002-open-error-paths/ui-design.md | FEAT-002 | _TBD_ |
 | FR-FILE-009 | Laden abbrechen → Indexierung stoppen, Ressourcen freigeben | Should | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-004 | FEAT-003 | _TBD_ |
 
 ## Functional requirements — Ordner- & Mail-Browsing
@@ -29,7 +29,7 @@
 | FR-BROW-004 | Listen und Zähler wachsen während der Indexierung sichtbar | Must | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-003, ADR-004 | FEAT-003 | _TBD_ |
 | FR-BROW-005 | Ordner > 100 Mails → schrittweises Nachladen | Must | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-003 | FEAT-004 | _TBD_ |
 | FR-BROW-006 | Leerer Ordner → Empty-State-Meldung statt leerer Fläche | Must | Active | Stakeholderinterview (Phase 2) | UC-001 | _TBD_ | FEAT-004 | _TBD_ |
-| FR-BROW-007 | Keine gültige Ordnerstruktur → Empty-/Fehlerzustand | Must | Active | Stakeholderinterview (Phase 2) | UC-001 | _TBD_ | FEAT-002 | _TBD_ |
+| FR-BROW-007 | Keine gültige Ordnerstruktur → Empty-/Fehlerzustand | Must | Active | Stakeholderinterview (Phase 2) | UC-001 | features/FEAT-002-open-error-paths/technical-design.md, features/FEAT-002-open-error-paths/ui-design.md | FEAT-002 | _TBD_ |
 | FR-BROW-008 | Datei geschlossen/ersetzt → Baum und Listen geleert | Should | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-004 | FEAT-003 | _TBD_ |
 
 ## Functional requirements — E-Mail-Ansicht
@@ -114,7 +114,7 @@
 | NFR-SEC-003 | Inhalte aus der PST werden nie als Code ausgeführt | Must | Active | Goal G3, [MS-PST] | UC-002, UC-003 | ADR-005 | FEAT-006 | _TBD_ |
 | NFR-SEC-004 | Keine Telemetrie, keine Nutzungsstatistiken | Must | Active | Goal G3 | UC-005 | ADR-001 | Foundations | _TBD_ |
 | NFR-REL-001 | Vollständig offline nutzbar | Must | Active | Goal G3 | — | ADR-001, ADR-007 | Foundations | _TBD_ |
-| NFR-REL-002 | Beschädigte PST führen nie zu Crash, sondern zu klarer Teil-/Fehleransicht | Must | Active | Phase 3 (Reliability) | UC-001 | ADR-002, ADR-008 | FEAT-002 | _TBD_ |
+| NFR-REL-002 | Beschädigte PST führen nie zu Crash, sondern zu klarer Teil-/Fehleransicht | Must | Active | Phase 3 (Reliability) | UC-001 | ADR-002, ADR-008, features/FEAT-002-open-error-paths/technical-design.md, features/FEAT-002-open-error-paths/ui-design.md | FEAT-002 | _TBD_ |
 | NFR-REL-003 | Fehler werden in lokales Log geschrieben | Should | Active | Phase 3 (Reliability) | UC-006 | ADR-001 | FEAT-017 | _TBD_ |
 | NFR-USE-001 | ≥ 90 % Task-Erfolg bei Erstnutzung innerhalb 10 min | Must | Active | Goal G2 | UC-001, UC-004, UC-006 | _TBD_ | Foundations | _TBD_ |
 | NFR-USE-002 | UI-Texte externalisiert (EN in v2 ohne Codeänderung) | Should | Active | Phase 3 (Usability) | UC-006 | ADR-006 | FEAT-016 | _TBD_ |
