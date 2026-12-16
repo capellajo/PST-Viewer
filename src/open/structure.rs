@@ -13,19 +13,26 @@
 //! corpus (design §8 open item 2, pinned by task 4).
 
 use crate::open::{FolderNode, OpenFlags, PstError};
+use crate::open::records::ItemTable;
 use super::header::HeaderInfo;
 use super::read;
-use std::collections::{HashSet, VecDeque};
+use super::records;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 // --- layout constants, verified against the fixtures (gen/gen.rs) ---
 const NAFR_SIZE_READ: usize = 32;
 const NAFR_ROOT_REF: usize = 16; // id(8) + refcount(4) + pad(4)
+// NAFR offset 24 (absolute 536) holds the mail item table reference (D-116).
+// The walk already reads these 32 bytes, so surfacing it costs no extra read.
+const NAFR_ITEM_TABLE: usize = 24;
 const NPTR_SIZE: usize = 32;
 const NPTR_ID: usize = 0;
 const NPTR_BTREE: usize = 8;
 const NPTR_NAME: usize = 16;
 const NPTR_COUNT: usize = 24;
+// NPTR reserved u32 at 28: index of this folder's first item-table record (D-116).
+const NPTR_RECORD_START: usize = 28;
 
 const CLASS3_SIZE: usize = 48;
 const CLASS3_CLASS: usize = 8;
@@ -45,12 +52,26 @@ pub const READ_CAP_BYTES: u64 = 2 * 1024 * 1024;
 pub const TIME_CAP: Duration = Duration::from_secs(2);
 pub const NODE_CAP: usize = 10_000;
 
+/// One folder's slice of the mail item table (D-116): the NPTR reserved u32
+/// at 28 gives `record_start`, the NPTR item count at 24 gives `record_count`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FolderSlice {
+    pub record_start: u32,
+    pub record_count: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WalkOutcome {
     pub tree: Vec<FolderNode>,
     pub flags: OpenFlags,
     /// Bytes actually pulled through the bounded reader — measured by tests.
     pub bytes_read: u64,
+    /// The mail item table declared in the NAFR, if any (D-116). `None` for
+    /// the FEAT-001/002 fixtures, which carry no table (byte-compatible).
+    pub item_table: Option<ItemTable>,
+    /// Per-folder record slices, keyed by folder id. The root container has
+    /// no slice. FEAT-003's worker enumerates in BFS `tree` order (D-109).
+    pub folder_slices: HashMap<u64, FolderSlice>,
 }
 
 /// Reads routed through the one `read_at` primitive, counting bytes so the
@@ -148,16 +169,38 @@ pub fn walk(file: &mut std::fs::File, header: &HeaderInfo) -> Result<WalkOutcome
         // is a broken body, not a truncation: the tree cannot be partial.
         return Err(PstError::BadStructure);
     }
+
+    // FEAT-003 (D-116): the mail item table reference lives in the same NAFR
+    // read. Its 16-byte header is fetched once here so enumeration never
+    // guesses an offset; FEAT-001/002 fixtures declare no table (ref 0).
+    let mut item_table = None;
+    let mut table_head_damaged = false;
+    let item_table_ref = le_u64(&nafr, NAFR_ITEM_TABLE).unwrap_or(0);
+    if item_table_ref != 0 && item_table_ref < header.file_size {
+        let table_head = reader.read(item_table_ref, records::TABLE_HEADER_SIZE)?;
+        if table_head.len() >= records::TABLE_HEADER_SIZE {
+            item_table = Some(ItemTable {
+                offset: item_table_ref,
+                record_count: le_u64(&table_head, 0).unwrap_or(0),
+                stride: le_u64(&table_head, 8).unwrap_or(0),
+            });
+        } else {
+            // A declared table whose header cannot be read is a broken body:
+            // no enumeration is possible, the file is damaged (FEAT-002 bit).
+            table_head_damaged = true;
+        }
+    }
     let root = reader.read(root_ref, CLASS3_SIZE)?;
     if root.len() < CLASS3_SIZE || le_u32(&root, CLASS3_CLASS) != Some(CLASS_FOLDER) {
         return Err(PstError::BadStructure);
     }
 
     let mut tree = Vec::new();
+    let mut folder_slices: HashMap<u64, FolderSlice> = HashMap::new();
     // Two distinct failure causes, two bits (D-103): a cap hit truncates, a
     // short read or an unusable record damages.
     let mut truncated = false;
-    let mut damaged = false;
+    let mut damaged = table_head_damaged;
     // Which folder ids lost a child reference (D-105). Breadth-first order
     // means a parent is always pushed before its children are popped, so every
     // id inserted here is present in `tree` when the walk ends.
@@ -218,12 +261,22 @@ pub fn walk(file: &mut std::fs::File, header: &HeaderInfo) -> Result<WalkOutcome
             damaged = true;
             damaged_ids.insert(parent_id);
         }
+        let mail_count = le_u32(&nptr, NPTR_COUNT).unwrap_or(0);
+        // D-116: the NPTR reserved u32 at 28 is the index of this folder's
+        // first item-table record. FEAT-001/002 fixtures leave it 0.
+        folder_slices.insert(
+            id,
+            FolderSlice {
+                record_start: le_u32(&nptr, NPTR_RECORD_START).unwrap_or(0),
+                record_count: mail_count,
+            },
+        );
         tree.push(FolderNode {
             id,
             parent_id: Some(parent_id),
             depth,
             name,
-            mail_count: le_u32(&nptr, NPTR_COUNT).unwrap_or(0),
+            mail_count,
             // Entries are only enumerated by FEAT-003; the UI shows "≈" (§4).
             count_provisional: true,
             // Set below, once every child reference of every node has been tried.
@@ -259,5 +312,7 @@ pub fn walk(file: &mut std::fs::File, header: &HeaderInfo) -> Result<WalkOutcome
         tree,
         flags,
         bytes_read: reader.bytes_read,
+        item_table,
+        folder_slices,
     })
 }

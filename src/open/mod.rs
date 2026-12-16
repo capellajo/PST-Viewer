@@ -9,6 +9,7 @@
 
 pub mod header;
 pub mod read;
+pub mod records;
 pub mod structure;
 
 use std::collections::HashMap;
