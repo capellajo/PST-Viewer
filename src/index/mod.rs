@@ -386,6 +386,42 @@ impl FolderStore {
         Ok(mails)
     }
 
+    /// One page of indexed mails for one folder (FR-BROW-008): ordered by
+    /// insertion id, capped by `limit`. `pst_mail_list` caps `limit` at 100
+    /// before it gets here; the store itself does not second-guess the caller.
+    pub fn list_mails(
+        &self,
+        pst_key: &str,
+        folder_id: u64,
+        offset: u32,
+        limit: u32,
+    ) -> Result<Vec<MailRow>, IndexError> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT id, folder_id, subject, sender, sent_at, is_read, attachment_count, body_offset, body_length
+             FROM mails WHERE pst_key = ?1 AND folder_id = ?2
+             ORDER BY id
+             LIMIT ?3 OFFSET ?4",
+        )?;
+        let rows = stmt.query_map(
+            params![pst_key, folder_id as i64, limit as i64, offset as i64],
+            |row| {
+                Ok(MailRow {
+                    id: row.get::<_, i64>(0)?,
+                    folder_id: row.get::<_, i64>(1)? as u64,
+                    subject: row.get::<_, String>(2)?,
+                    sender: row.get::<_, Option<String>>(3)?,
+                    sent_at: row.get::<_, Option<String>>(4)?,
+                    is_read: row.get::<_, i64>(5)? != 0,
+                    attachment_count: row.get::<_, i64>(6)? as u32,
+                    body_offset: row.get::<_, i64>(7)? as u64,
+                    body_length: row.get::<_, i64>(8)? as u64,
+                })
+            },
+        )?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(IndexError::Sql)
+    }
+
     /// Number of indexed mails for one key — the worker's progress counter
     /// mirror and the purge-cascade witness.
     pub fn mail_count(&self, pst_key: &str) -> Result<u32, IndexError> {

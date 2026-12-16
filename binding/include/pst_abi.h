@@ -1,6 +1,6 @@
-/* pst_abi.h — the C-ABI surface of pstcore (technical-design §3.2).
+/* pst_abi.h — the C-ABI surface of pstcore (technical-design §3.2, §3.3).
  *
- * The enum, both structs and the four exports are §3.2 verbatim. Two
+ * The enum, the structs and the exports are §3.2/§3.3 verbatim. Two
  * additions serve the §5.2 enum-sync check (boundary rule 5 keeps all
  * deciding logic in Rust, so the header only pins the contract):
  *   - PST_ABI_ERROR_VARIANT_COUNT, matched at test time against
@@ -15,8 +15,9 @@
 
 #include <stdint.h>
 
-/* FEAT-002 D-103 bumps the version: pst_folder gained a field (§3.2). */
-#define PST_ABI_VERSION 2
+/* FEAT-003 §3.3 bumps the version: pst_progress, pst_mail and the five
+ * index exports join the surface (D-107..D-110). */
+#define PST_ABI_VERSION 3
 #define PST_ABI_ERROR_VARIANT_COUNT 9
 
 typedef enum {
@@ -56,6 +57,32 @@ typedef struct {
     const char*     detail;        /* UTF-8 diagnostic or NULL */
 } pst_open_result;
 
+/* FEAT-003 §3.3: worker progress. Field list exactly as §3.3 writes it;
+ * the measured LP64 size is 12 bytes — amendment D-118 pins the measured
+ * value (the §3.3 prose said 16, which LP64 alignment contradicts). */
+typedef struct {
+    uint32_t mails_indexed;
+    uint32_t mail_estimate;
+    uint8_t  done;
+    uint8_t  aborted;
+    uint8_t  failed;
+} pst_progress;
+
+/* FEAT-003 §3.3: one indexed mail. subject/sender/sent_at are heap strings
+ * owned by the caller and released by pst_mail_free; sender/sent_at are NULL
+ * when absent. Measured 64 bytes on LP64 (§3.3 prose said 56 — D-118). */
+typedef struct {
+    uint64_t    id;
+    uint64_t    folder_id;
+    const char* subject;
+    const char* sender;
+    const char* sent_at;
+    uint8_t     is_read;
+    uint32_t    attachment_count;
+    uint64_t    body_offset;
+    uint64_t    body_length;
+} pst_mail;
+
 /* The exports are Rust #[no_mangle] extern "C" functions: when this header
  * is consumed by C++ (the bridge, the Qt shell), the declarations must carry
  * C linkage or the linker looks for mangled names that do not exist. */
@@ -68,6 +95,16 @@ pst_error_code pst_close(uint64_t handle);
 void         pst_result_free(pst_open_result* out);
 uint32_t     pst_abi_version(void);
 uint32_t     pst_abi_variant_count(void);
+
+/* FEAT-003 §3.3 index exports, signatures verbatim. pst_folder_snapshot
+ * returns the number of rows written (>= 0) on success, an error code
+ * otherwise; pst_mail_list returns PST_OK and writes *out_count. */
+int pst_index_progress(uint64_t handle, pst_progress* out);
+int pst_index_cancel(uint64_t handle);
+int pst_folder_snapshot(uint64_t handle, pst_folder* out, uint32_t max);
+int pst_mail_list(uint64_t handle, uint64_t folder_id, uint32_t offset,
+                  uint32_t limit, pst_mail* out, uint32_t* out_count);
+void pst_mail_free(pst_mail* mails, uint32_t count);
 
 #ifdef PST_ABI_TEST_PROBE
 /* Contract-test only: surfaces a panic as PST_ERR_INTERNAL (rule 2). */

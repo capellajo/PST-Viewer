@@ -102,6 +102,16 @@ struct HandleState {
     progress: Arc<index::worker::Progress>,
     abort: Arc<AtomicBool>,
     pst_key: String,
+    /// The store this handle opened (T5): snapshot and mail-list queries read
+    /// live rows through it (D-117). `None` when no index was configured or
+    /// the store write failed — §3.1's no-op convention then answers with zero
+    /// rows instead of an error.
+    store: Option<Arc<index::FolderStore>>,
+    /// Folder name C-strings in payload order (root container skipped), built
+    /// once at open. Snapshot `name` pointers borrow these (§3.3): a 250 ms
+    /// poll (D-114) would otherwise leak a fresh `CString` every time. Valid
+    /// for the handle's lifetime; freed when the state drops at close.
+    abi_names: Vec<std::ffi::CString>,
 }
 
 /// Live read-only handles, keyed by the opaque id (§3.1: "live read-only
@@ -150,6 +160,8 @@ pub fn open(path: &str) -> Result<OpenOutcome, PstError> {
     let abort = Arc::new(AtomicBool::new(false));
     let mut worker_join = None;
     let mut key = String::new();
+    let mut store_slot: Option<Arc<index::FolderStore>> = None;
+    let mut abi_names: Vec<std::ffi::CString> = Vec::new();
     if let Some(db) = index::index_db_path() {
         let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
         key = index::pst_key(path, size);
@@ -158,6 +170,19 @@ pub fn open(path: &str) -> Result<OpenOutcome, PstError> {
                 let store = Arc::new(store);
                 match store.replace_tree(&key, &tree) {
                     Ok(_) => {
+                        // Cache the name strings once (T5): ids and names are
+                        // stable while the handle lives — only counts move
+                        // (D-110) — so snapshot polls borrow them instead of
+                        // allocating a fresh CString every 250 ms (D-114).
+                        abi_names = tree
+                            .iter()
+                            .skip(1)
+                            .map(|node| {
+                                std::ffi::CString::new(node.name.clone())
+                                    .unwrap_or_else(|_| std::ffi::CString::new("").expect("empty CString"))
+                            })
+                            .collect();
+                        store_slot = Some(Arc::clone(&store));
                         worker_join = Some(index::worker::spawn(
                             path,
                             store,
@@ -197,6 +222,8 @@ pub fn open(path: &str) -> Result<OpenOutcome, PstError> {
                     progress,
                     abort,
                     pst_key: key,
+                    store: store_slot,
+                    abi_names,
                 },
             );
         }
@@ -277,6 +304,48 @@ pub fn cancel(handle: PstHandle) -> bool {
         }
         None => false,
     }
+}
+
+/// Live folder rows for a handle in rowid order — the same payload order
+/// `pst_open` marshalled — plus the handle's cached name pointers (T5, §3.3).
+/// `None` for an unknown handle; `Ok(vec![])` when no index was configured:
+/// the snapshot answers with zero rows, never an error (§3.1 no-op).
+pub fn folder_snapshot_rows(
+    handle: PstHandle,
+) -> Option<Result<Vec<index::FolderRow>, index::IndexError>> {
+    let map = registry().lock().ok()?;
+    let state = map.get(&handle)?;
+    Some(match state.store.as_ref() {
+        Some(store) => store.all_folders(&state.pst_key),
+        None => Ok(Vec::new()),
+    })
+}
+
+/// Cached name pointers for a handle's snapshot rows (payload order, root
+/// container already skipped by the caller in `abi.rs`). `None` for unknown
+/// handles. The pointers stay valid until the handle is closed (D-111).
+pub fn snapshot_names(handle: PstHandle) -> Option<Vec<*const u8>> {
+    let map = registry().lock().ok()?;
+    let state = map.get(&handle)?;
+    Some(state.abi_names.iter().map(|s| s.as_ptr() as *const u8).collect())
+}
+
+/// One page of mail rows for a live handle (T5). `None` for an unknown
+/// handle; `Ok(vec![])` without a store, mirroring the progress no-op
+/// convention (§3.1). The `limit` cap itself is applied in `abi.rs` (§3.3
+/// says "in the bridge", but rule 5 forbids logic there — recorded deviation).
+pub fn mail_rows(
+    handle: PstHandle,
+    folder_id: u64,
+    offset: u32,
+    limit: u32,
+) -> Option<Result<Vec<index::MailRow>, index::IndexError>> {
+    let map = registry().lock().ok()?;
+    let state = map.get(&handle)?;
+    Some(match state.store.as_ref() {
+        Some(store) => store.list_mails(&state.pst_key, folder_id, offset, limit),
+        None => Ok(Vec::new()),
+    })
 }
 
 /// How many handles are currently live (AC-04: never two for the same file at

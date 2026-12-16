@@ -17,8 +17,9 @@ use crate::open::{close, open, OpenFlags, PstError, PstHandle};
 use std::ffi::{CStr, CString};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-/// §3.2: version 2 because FEAT-002 (D-103) added `damaged` to `pst_folder`.
-pub const PST_ABI_VERSION: u32 = 2;
+/// §3.3: version 3 because FEAT-003 (D-107..D-110) adds the index-progress,
+/// cancel, snapshot and mail-list exports.
+pub const PST_ABI_VERSION: u32 = 3;
 /// Number of error variants in `PstError` — must equal the C enum's
 /// highest code (`PST_ERR_INTERNAL == 9`) and the header's
 /// `PST_ABI_ERROR_VARIANT_COUNT`.
@@ -50,6 +51,36 @@ pub struct PstFolderAbi {
     pub damaged: u8,
 }
 
+/// `pst_progress` (§3.3, FEAT-003), field-for-field. On LP64 this measures
+/// 12 bytes — the §3.3 prose said 16; amendment D-118 pins the measured
+/// value, which the bridge `static_assert`s.
+#[repr(C)]
+pub struct PstProgressAbi {
+    pub mails_indexed: u32,
+    pub mail_estimate: u32,
+    pub done: u8,
+    pub aborted: u8,
+    pub failed: u8,
+}
+
+/// `pst_mail` (§3.3, FEAT-003), field-for-field. `subject`/`sender`/`sent_at`
+/// are heap strings leaked per row and reclaimed by `pst_mail_free`
+/// (§3.2 rule 3, applied row-wise); interior NULs are stripped when
+/// marshalling so the C strings are well-formed. Measured 64 bytes on LP64
+/// (D-118: the §3.3 prose said 56).
+#[repr(C)]
+pub struct PstMailAbi {
+    pub id: u64,
+    pub folder_id: u64,
+    pub subject: *const u8,
+    pub sender: *const u8,
+    pub sent_at: *const u8,
+    pub is_read: u8,
+    pub attachment_count: u32,
+    pub body_offset: u64,
+    pub body_length: u64,
+}
+
 /// `pst_open_result` (§3.2), field-for-field.
 #[repr(C)]
 pub struct PstOpenResultAbi {
@@ -70,6 +101,14 @@ const EMPTY_RESULT: PstOpenResultAbi = PstOpenResultAbi {
     mail_estimate: 0,
     flags: 0,
     detail: std::ptr::null(),
+};
+
+const EMPTY_PROGRESS: PstProgressAbi = PstProgressAbi {
+    mails_indexed: 0,
+    mail_estimate: 0,
+    done: 0,
+    aborted: 0,
+    failed: 0,
 };
 
 /// §3.2 rule 2: no Rust panic may cross the boundary.
@@ -240,6 +279,186 @@ extern "C" fn pst_abi_version() -> u32 {
 #[no_mangle]
 extern "C" fn pst_abi_variant_count() -> u32 {
     PST_ABI_ERROR_VARIANT_COUNT
+}
+
+/// Leak a NUL-sanitised C string (interior NULs dropped so the C side can
+/// `strlen` it); ownership is handed to the caller (§3.2 rule 3).
+fn leak_cstring(text: &str) -> *const u8 {
+    CString::new(text.replace('\0', ""))
+        .unwrap_or_else(|_| CString::new("").expect("empty CString"))
+        .into_raw() as *const u8
+}
+
+/// §3.3: live progress of the worker attached to `handle`. Unknown or zero
+/// handle → `PST_ERR_ARG` with `out` zero-initialised first, so the caller
+/// never reads uninitialised memory (§3.2 rule 1). Without an index
+/// configured the worker never starts and the state is `done=1,
+/// mails_indexed=0` (§3.1).
+#[no_mangle]
+extern "C" fn pst_index_progress(handle: u64, out: *mut PstProgressAbi) -> i32 {
+    guarded(|| {
+        if out.is_null() {
+            return PST_ERR_ARG;
+        }
+        unsafe { *out = EMPTY_PROGRESS };
+        let snap = match crate::open::progress(handle) {
+            Some(snap) => snap,
+            None => return PST_ERR_ARG,
+        };
+        unsafe {
+            *out = PstProgressAbi {
+                mails_indexed: snap.mails_indexed,
+                mail_estimate: snap.mail_estimate,
+                done: snap.done as u8,
+                aborted: snap.aborted as u8,
+                failed: snap.failed as u8,
+            };
+        }
+        PST_OK
+    })
+}
+
+/// §3.3: request abort of the worker for `handle`. Between-chunk semantics
+/// (D-110): the flag is checked at the top of the next chunk, so the current
+/// 100-record chunk always commits. Cancelling an already-finished worker is
+/// a no-op returning `PST_OK`; only an unknown handle errors.
+#[no_mangle]
+extern "C" fn pst_index_cancel(handle: u64) -> i32 {
+    guarded(|| {
+        if crate::open::cancel(handle) {
+            PST_OK
+        } else {
+            PST_ERR_ARG
+        }
+    })
+}
+
+/// §3.3: re-marshals the live `folders` rows (verified counts, provisional
+/// flags) in rowid order — the same payload order as `pst_open`, root
+/// container excluded. Returns the number of rows written (>= 0) on success
+/// and an error code on failure. `max` bounds the write; the name pointers
+/// borrow the handle's cached strings, so a 250 ms poll (D-114) allocates
+/// nothing. No index configured → zero rows, `PST_OK` (§3.1 no-op).
+#[no_mangle]
+extern "C" fn pst_folder_snapshot(handle: u64, out: *mut PstFolderAbi, max: u32) -> i32 {
+    guarded(|| {
+        if out.is_null() {
+            return PST_ERR_ARG;
+        }
+        let rows = match crate::open::folder_snapshot_rows(handle) {
+            Some(Ok(rows)) => rows,
+            Some(Err(_)) => return PST_ERR_INTERNAL,
+            None => return PST_ERR_ARG,
+        };
+        let names = crate::open::snapshot_names(handle).unwrap_or_default();
+        // rowid order == insert order == payload order; row[0] is the root
+        // container, which is not a folder (§4), and `names` starts after it.
+        let written: Vec<PstFolderAbi> = rows
+            .iter()
+            .skip(1)
+            .take(max as usize)
+            .enumerate()
+            .map(|(i, row)| PstFolderAbi {
+                id: row.id,
+                parent_id: row.parent_id.unwrap_or(0),
+                depth: row.depth,
+                name: names.get(i).copied().unwrap_or(std::ptr::null()),
+                mail_count: row.mail_count,
+                provisional: row.count_provisional as u8,
+                damaged: row.damaged as u8,
+            })
+            .collect();
+        if !written.is_empty() {
+            unsafe {
+                std::ptr::copy_nonoverlapping(written.as_ptr(), out, written.len());
+            }
+        }
+        written.len() as i32
+    })
+}
+
+/// §3.3: one page of indexed mails for `folder_id`, ordered by id. Returns
+/// `PST_OK` and writes `*out_count` (rows written); the strings are leaked
+/// per row and must be released with `pst_mail_free`. §3.3 caps `limit` at
+/// 100 "in the bridge" — rule 5 forbids logic there, so the cap lives here
+/// (deviation recorded in tasks.md T5). Unknown handle → `PST_ERR_ARG`.
+#[no_mangle]
+extern "C" fn pst_mail_list(
+    handle: u64,
+    folder_id: u64,
+    offset: u32,
+    limit: u32,
+    out: *mut PstMailAbi,
+    out_count: *mut u32,
+) -> i32 {
+    guarded(|| {
+        if out.is_null() || out_count.is_null() {
+            if !out_count.is_null() {
+                unsafe { *out_count = 0 };
+            }
+            return PST_ERR_ARG;
+        }
+        unsafe { *out_count = 0 };
+        let limit = limit.min(100);
+        let rows = match crate::open::mail_rows(handle, folder_id, offset, limit) {
+            Some(Ok(rows)) => rows,
+            Some(Err(_)) => return PST_ERR_INTERNAL,
+            None => return PST_ERR_ARG,
+        };
+        let mails: Vec<PstMailAbi> = rows
+            .iter()
+            .map(|row| PstMailAbi {
+                // Mail ids are SQLite rowids (i64); the ABI sees them as
+                // unsigned (§3.3) — the cast is lossless for rowids.
+                id: row.id as u64,
+                folder_id: row.folder_id,
+                subject: leak_cstring(&row.subject),
+                sender: row
+                    .sender
+                    .as_ref()
+                    .map(|s| leak_cstring(s))
+                    .unwrap_or(std::ptr::null()),
+                sent_at: row
+                    .sent_at
+                    .as_ref()
+                    .map(|s| leak_cstring(s))
+                    .unwrap_or(std::ptr::null()),
+                is_read: row.is_read as u8,
+                attachment_count: row.attachment_count,
+                body_offset: row.body_offset,
+                body_length: row.body_length,
+            })
+            .collect();
+        if !mails.is_empty() {
+            unsafe {
+                std::ptr::copy_nonoverlapping(mails.as_ptr(), out, mails.len());
+            }
+        }
+        unsafe { *out_count = mails.len() as u32 };
+        PST_OK
+    })
+}
+
+/// §3.3: release the strings of `count` mail rows and zero the pointers, so
+/// a second `pst_mail_free` on the same buffer is a no-op (§3.2 rule 3).
+#[no_mangle]
+extern "C" fn pst_mail_free(mails: *mut PstMailAbi, count: u32) {
+    guarded(|| {
+        if !mails.is_null() && count > 0 {
+            unsafe {
+                let items = std::slice::from_raw_parts_mut(mails, count as usize);
+                for mail in items {
+                    for ptr in [&mut mail.subject, &mut mail.sender, &mut mail.sent_at] {
+                        if !ptr.is_null() {
+                            drop(CString::from_raw(*ptr as *mut std::ffi::c_char));
+                            *ptr = std::ptr::null();
+                        }
+                    }
+                }
+            }
+        }
+        0
+    });
 }
 
 /// Deliberately panicking path, built only for the contract run

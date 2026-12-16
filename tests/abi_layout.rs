@@ -2,7 +2,10 @@
 //! structs and the enum sync are pinned from both sides so a change on
 //! either side of the boundary fails a test, not just a build.
 
-use pstcore::abi::{PstFolderAbi, PstOpenResultAbi, PST_ABI_VERSION, PST_ABI_ERROR_VARIANT_COUNT};
+use pstcore::abi::{
+    PstFolderAbi, PstMailAbi, PstOpenResultAbi, PstProgressAbi, PST_ABI_VERSION,
+    PST_ABI_ERROR_VARIANT_COUNT,
+};
 use pstcore::open::PstError;
 
 #[test]
@@ -52,6 +55,34 @@ fn every_error_variant_maps_to_its_header_code() {
     for (error, expected_code) in variants {
         assert_eq!(pstcore::abi::map_error(&error), expected_code);
     }
-    // Layout changed (pst_folder.damaged), so the version moved 1 -> 2 (§3.2).
-    assert_eq!(PST_ABI_VERSION, 2);
+    // FEAT-003 §3.3: the version moves 2 -> 3 with the index exports.
+    assert_eq!(PST_ABI_VERSION, 3);
+}
+
+#[test]
+fn pst_progress_layout_matches_the_header() {
+    // D-118: §3.3's prose said 16 bytes; the LP64 layout of the pinned field
+    // list measures 12. Measured values are the contract — the bridge
+    // static_asserts mirror exactly these numbers.
+    assert_eq!(std::mem::size_of::<PstProgressAbi>(), 12);
+    assert_eq!(std::mem::offset_of!(PstProgressAbi, mail_estimate), 4);
+    assert_eq!(std::mem::offset_of!(PstProgressAbi, done), 8);
+    assert_eq!(std::mem::offset_of!(PstProgressAbi, aborted), 9);
+    assert_eq!(std::mem::offset_of!(PstProgressAbi, failed), 10);
+}
+
+#[test]
+fn pst_mail_layout_matches_the_header() {
+    // D-118: §3.3's prose said 56 bytes with body_length at 48; measurement
+    // gives 64 with body_offset at 48 and body_length at 56. Field list and
+    // order are exactly as written in §3.3 — only the size claims move.
+    assert_eq!(std::mem::size_of::<PstMailAbi>(), 64);
+    assert_eq!(std::mem::offset_of!(PstMailAbi, folder_id), 8);
+    assert_eq!(std::mem::offset_of!(PstMailAbi, subject), 16);
+    assert_eq!(std::mem::offset_of!(PstMailAbi, sender), 24);
+    assert_eq!(std::mem::offset_of!(PstMailAbi, sent_at), 32);
+    assert_eq!(std::mem::offset_of!(PstMailAbi, is_read), 40);
+    assert_eq!(std::mem::offset_of!(PstMailAbi, attachment_count), 44);
+    assert_eq!(std::mem::offset_of!(PstMailAbi, body_offset), 48);
+    assert_eq!(std::mem::offset_of!(PstMailAbi, body_length), 56);
 }

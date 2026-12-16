@@ -30,7 +30,7 @@ static_assert(PST_ERR_INTERNAL == 9, "PST_ERR_INTERNAL");
 // the highest code equals the error-variant count.
 static_assert(PST_ERR_INTERNAL == PST_ABI_ERROR_VARIANT_COUNT,
               "highest enum code must equal the error-variant count");
-static_assert(PST_ABI_VERSION == 2, "ABI version pinned to 2 (FEAT-002 D-103)");
+static_assert(PST_ABI_VERSION == 3, "ABI version pinned to 3 (FEAT-003 §3.3, D-107..D-110)");
 
 /* pst_folder layout: id@0, parent_id@8, depth@16, name@24, mail_count@32,
  * provisional@36, damaged@37, total 40 bytes (the new byte slots into the
@@ -52,3 +52,27 @@ static_assert(offsetof(pst_open_result, folder_count) == 24, "pst_open_result.fo
 static_assert(offsetof(pst_open_result, mail_estimate) == 28, "pst_open_result.mail_estimate");
 static_assert(offsetof(pst_open_result, flags) == 32, "pst_open_result.flags");
 static_assert(offsetof(pst_open_result, detail) == 40, "pst_open_result.detail");
+
+/* pst_progress layout (FEAT-003 §3.3): mails_indexed@0, mail_estimate@4,
+ * done@8, aborted@9, failed@10, total 12 bytes. D-118: §3.3's prose said 16
+ * bytes, but LP64 alignment of the pinned field list measures 12 — the
+ * measured layout is the contract, the field list is unchanged. */
+static_assert(sizeof(pst_progress) == 12, "pst_progress size (LP64)");
+static_assert(offsetof(pst_progress, mail_estimate) == 4, "pst_progress.mail_estimate");
+static_assert(offsetof(pst_progress, done) == 8, "pst_progress.done");
+static_assert(offsetof(pst_progress, aborted) == 9, "pst_progress.aborted");
+static_assert(offsetof(pst_progress, failed) == 10, "pst_progress.failed");
+
+/* pst_mail layout (FEAT-003 §3.3): id@0, folder_id@8, subject@16, sender@24,
+ * sent_at@32, is_read@40, attachment_count@44, body_offset@48,
+ * body_length@56, total 64 bytes. D-118: §3.3 said 56 bytes with
+ * body_length@48; measurement puts body_offset@48 and body_length@56. */
+static_assert(sizeof(pst_mail) == 64, "pst_mail size (LP64)");
+static_assert(offsetof(pst_mail, folder_id) == 8, "pst_mail.folder_id");
+static_assert(offsetof(pst_mail, subject) == 16, "pst_mail.subject");
+static_assert(offsetof(pst_mail, sender) == 24, "pst_mail.sender");
+static_assert(offsetof(pst_mail, sent_at) == 32, "pst_mail.sent_at");
+static_assert(offsetof(pst_mail, is_read) == 40, "pst_mail.is_read");
+static_assert(offsetof(pst_mail, attachment_count) == 44, "pst_mail.attachment_count");
+static_assert(offsetof(pst_mail, body_offset) == 48, "pst_mail.body_offset");
+static_assert(offsetof(pst_mail, body_length) == 56, "pst_mail.body_length");
