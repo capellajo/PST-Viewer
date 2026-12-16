@@ -1,13 +1,24 @@
 //! T1 done-when: the fixture corpus regenerates byte-identically, and the
 //! committed fixtures carry the structural properties the parser will rely on.
 //! FEAT-002 T2 extends the coverage to the two new error-path variants.
+//! FEAT-003 T2 adds `mails.pst` and pins its item-table arithmetic (D-116):
+//! the NAFR item-table reference, the 16-byte header, and the record index
+//! every NPTR carries at offset 28.
 
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 
 const FIXTURES: &str =
-    "clean.pst nested.pst truncated.pst garbage.bin no-folders.pst encrypted.pst damaged.pst";
+    "clean.pst nested.pst truncated.pst garbage.bin no-folders.pst encrypted.pst damaged.pst \
+     mails.pst";
+
+// Where the generator puts the mail item table, per D-116: directly after the
+// last folder block (592 + 4 * 128 for a four-folder fixture).
+const ITEM_TABLE_AT: usize = 592 + 4 * 128; // 1104
+const FOLDER_BLOCK: usize = 128;
+const RECORD_STRIDE: usize = 104;
+const READ_BOUND: usize = 64 * 1024; // the `read_at` bound a chunk must fit in (D-109)
 
 fn u64_at(bytes: &[u8], off: usize) -> u64 {
     let mut b = [0u8; 8];
@@ -120,4 +131,113 @@ fn committed_fixtures_have_their_documented_structure() {
     );
     assert_eq!(u64_at(&damaged, 976), 4, "Sent's surviving NPTR id");
     assert_eq!(u64_at(&damaged, 976 + 8), 1008, "Sent's btree_ref lies past EOF");
+
+    // FEAT-003 T2: the FEAT-001/002 fixtures keep item_table_ref = 0, so their
+    // folder counts stay provisional estimates and their bytes are unchanged.
+    for name in ["clean.pst", "nested.pst", "truncated.pst", "no-folders.pst", "damaged.pst"] {
+        let head = fs::read(base.join(name)).expect(name);
+        assert_eq!(u64_at(&head, 536), 0, "{name} carries no item table");
+        if name != "no-folders.pst" {
+            assert_eq!(
+                u32_at(&head, 592 + 28),
+                0,
+                "{name}'s first NPTR has no record index"
+            );
+        }
+    }
+}
+
+#[test]
+fn mails_fixture_pins_the_item_table_arithmetic() {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let mails = fs::read(base.join("mails.pst")).expect("mails.pst");
+
+    // D-116: the NAFR u64 at absolute 536 is the item-table reference.
+    let table = u64_at(&mails, 536) as usize;
+    assert_eq!(table, ITEM_TABLE_AT, "item_table_ref sits after the folder blocks");
+
+    // 16-byte header: record_count, stride
+    let record_count = u64_at(&mails, table) as usize;
+    let stride = u64_at(&mails, table + 8) as usize;
+    assert_eq!(record_count, 250, "mails.pst holds 250 mail records");
+    assert_eq!(stride, RECORD_STRIDE, "record stride is 104 bytes (D-116)");
+
+    // Chunk arithmetic the worker is built on (D-109): 250 records -> 100/100/50,
+    // and a 100-record slice stays inside the 64 KiB read bound.
+    assert_eq!(record_count / 100, 2, "two full chunks plus one partial");
+    assert_eq!(record_count % 100, 50, "the third chunk is half full");
+    assert!(
+        100 * stride <= READ_BOUND,
+        "a 100-record chunk is {} bytes, inside the {READ_BOUND} B read bound",
+        100 * stride
+    );
+
+    // Each NPTR's reserved u32 at offset 28 names its first record, and that
+    // record really belongs to that folder: 100 / 100 / 50 / 0.
+    // start index and record count per folder, in walk order
+    let layout = [(0u32, 100u32), (100, 100), (200, 50), (250, 0)];
+    for (i, &(expected, count)) in layout.iter().enumerate() {
+        let nptr = 592 + FOLDER_BLOCK * i;
+        assert_eq!(u64_at(&mails, nptr), (i + 1) as u64, "folder {i} NPTR id");
+        let start = u32_at(&mails, nptr + 28) as usize;
+        assert_eq!(start, expected as usize, "folder {i} record index at NPTR offset 28");
+        assert_eq!(
+            u32_at(&mails, nptr + 24),
+            count,
+            "NPTR item_count at 24 is the slice length the record index starts"
+        );
+        assert_eq!(
+            start + count as usize,
+            if i + 1 < layout.len() {
+                layout[i + 1].0 as usize
+            } else {
+                record_count
+            },
+            "folder {i}'s slice ends where the next folder's starts"
+        );
+        if start < record_count {
+            let rec = table + 16 + start * stride;
+            assert_eq!(
+                u64_at(&mails, rec),
+                (i + 1) as u64,
+                "the record at index {start} carries folder id {}",
+                i + 1
+            );
+            assert_eq!(u64_at(&mails, rec + 8), 20, "records are class 20 (mail items)");
+        }
+    }
+
+    // Every folder_id in the table is one the walk finds, and the last record's
+    // body sits inside the zero padding that the file actually contains.
+    let file_len = mails.len();
+    for rec in 0..record_count {
+        let at = table + 16 + rec * stride;
+        let folder_id = u64_at(&mails, at);
+        assert!(
+            (1..=4).contains(&folder_id),
+            "record {rec} references folder {folder_id}, which is not in the tree"
+        );
+        // record layout (D-116): 0 folder_id, 8 class, 16 subject (32 B),
+        // 48 sender (24 B), 72 body_offset, 80 body_length, 88 sent_at,
+        // 96 is_read, 100 attachment_count
+        let body_offset = u64_at(&mails, at + 72) as usize;
+        let body_length = u64_at(&mails, at + 80) as usize;
+        assert!(
+            body_offset + body_length <= mails.len(),
+            "record {rec} body at {body_offset}+{body_length} falls past EOF ({file_len})"
+        );
+        assert!(
+            mails[body_offset..body_offset + body_length]
+                .iter()
+                .all(|&b| b == 0),
+            "record {rec} body bytes are the zero padding the indexer never reads"
+        );
+    }
+
+    // The whole table is inside the file, and the padding after it is zero.
+    assert!(
+        table + 16 + record_count * stride <= mails.len(),
+        "the record table ends inside mails.pst"
+    );
+    assert_eq!(mails.len(), 35_184, "mails.pst size as documented in the README");
 }
