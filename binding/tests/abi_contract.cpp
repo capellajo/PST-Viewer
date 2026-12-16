@@ -102,10 +102,12 @@ int main(int argc, char** argv) {
     pst_result_free(&nf);
     check(true, "pst_result_free on an empty tree is safe");
 
-    /* Truncated walk: flags bit 0 set, partial tree still delivered. */
+    /* Short-read walk (FEAT-002 D-103): the cause is a short read, not a cap
+       hit, so bit 0 stays clear; bit 1 is not mirrored yet (T6). The partial
+       tree is still delivered. */
     pst_open_result t = {};
     check(pst_open(fixture("truncated.pst").c_str(), &t) == PST_OK, "truncated.pst -> PST_OK");
-    check((t.flags & 1u) == 1, "truncated.pst sets flags bit 0");
+    check((t.flags & 1u) == 0, "truncated.pst: a short read is not a cap hit (D-103), bit 0 clear");
     check(t.folder_count == 2, "truncated.pst yields the partial tree (2 folders)");
     pst_result_free(&t);
 

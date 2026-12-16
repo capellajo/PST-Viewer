@@ -27,6 +27,8 @@
 #include <string>
 #include <vector>
 
+#include "cap_fixture.h"
+
 #include "../src/messages.h"
 #include "../src/open_controller.h"
 #include "../src/sha256.h"
@@ -85,7 +87,8 @@ private slots:
     void cleanFixturePopulatesModel();
     void nonPstErrorState();
     void windowSurvivesError();
-    void truncatedShowsWarning();
+    void capHitShowsWarning();
+    void shortReadIsNotATruncation();
     void indexWriteRunsWhenConfigured();
     void indexWriteFailureNeverFailsTheOpen();
 };
@@ -199,17 +202,39 @@ void TestOpenController::windowSurvivesError() {
     QCOMPARE(window.statusText(), QString::fromStdString(messages::emptyTree()));
 }
 
-void TestOpenController::truncatedShowsWarning() {
+/* FEAT-002 D-103 narrowed bit 0 to cap-truncation, so the warning banner is now
+ * proven on a file that genuinely hits the §5.1 node cap rather than on
+ * `truncated.pst` (a short read). Same banner, same text, real cause. */
+void TestOpenController::capHitShowsWarning() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString capFile = cap_fixture::path(dir);
+    QVERIFY(!capFile.isEmpty());
+    OpenController controller((dir.path() + "/open.log").toStdString());
+
+    const auto outcome = controller.openPst(capFile);
+    QVERIFY(outcome.ok);
+    QVERIFY(outcome.truncated);
+    QCOMPARE(outcome.folderCount, 9999u);  /* NODE_CAP 10 000 nodes incl. root (§5.1) */
+    QCOMPARE(controller.bannerKind(), OpenController::Warning);
+    QCOMPARE(controller.bannerText(), QString::fromStdString(messages::truncatedWarning()));
+    QCOMPARE(controller.model().rowCount(), 1);  /* the chain hangs off the root container */
+}
+
+/* The FEAT-001 assertion that read bit 0 on `truncated.pst` is updated to the
+ * narrowed semantics (D-103): a short read is a damage cause, not a truncation.
+ * Bit 1 is not mirrored in the ABI yet (T6), so the observable state is a clean
+ * open with no banner and the partial tree still delivered. */
+void TestOpenController::shortReadIsNotATruncation() {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     OpenController controller((dir.path() + "/open.log").toStdString());
 
     const auto outcome = controller.openPst(fixture("truncated.pst"));
     QVERIFY(outcome.ok);
-    QVERIFY(outcome.truncated);
+    QVERIFY(!outcome.truncated);
     QCOMPARE(outcome.folderCount, 2u);  /* partial tree: Postfach + Inbox (§4 fixture note) */
-    QCOMPARE(controller.bannerKind(), OpenController::Warning);
-    QCOMPARE(controller.bannerText(), QString::fromStdString(messages::truncatedWarning()));
+    QCOMPARE(controller.bannerKind(), OpenController::None);
     QCOMPARE(controller.model().rowCount(), 1);
 }
 

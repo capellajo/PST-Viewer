@@ -32,23 +32,27 @@ pub struct FolderNode {
     pub name: String,
     pub mail_count: u32,
     pub count_provisional: bool,
-    /// Per-folder damage marker (D-105): a node whose child reference could
-    /// not be resolved. The field exists so the index can carry it (T1, §4);
-    /// the walk sets it only from T5 on, so it is `false` everywhere today.
+    /// Per-folder damage marker (D-105): true when at least one of this node's
+    /// child references failed to resolve, i.e. its subtree is provably
+    /// incomplete. The root container can carry the flag too (§3.1).
     pub damaged: bool,
 }
 
-/// Walk state carried in the outcome (§3.1: "bit 0: tree walk truncated").
+/// Walk state carried in the outcome (§3.1: two distinct causes, two bits).
 ///
-/// §3.1 names only the bit; §5.1 names the trigger. This bitfield newtype
-/// pins `OpenFlags::TRUNCATED` as bit 0 so the bridge (§3.2) can mirror it
-/// field-by-field without the Rust enum leaking across the ABI.
+/// §3.1 names only the bits; §5.1 names the triggers. This bitfield newtype
+/// pins them as plain integers so the bridge (§3.2) can mirror the field
+/// without the Rust enum leaking across the ABI. D-103 narrowed bit 0 to
+/// cap-truncation only; the short-read/unusable-record cause moved to bit 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct OpenFlags(pub u32);
 
 impl OpenFlags {
     /// Set when the 2 MiB / 2 s / 10 000-node cap ended the walk early (§5.1, D-006).
     pub const TRUNCATED: OpenFlags = OpenFlags(1);
+    /// Set when the walk hit at least one short read or unusable record
+    /// (§3.1 damage semantics, D-103/D-105).
+    pub const DAMAGED: OpenFlags = OpenFlags(2);
 
     pub fn contains(&self, flag: OpenFlags) -> bool {
         self.0 & flag.0 == flag.0

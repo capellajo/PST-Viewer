@@ -160,15 +160,47 @@ fn nested_fixture_walks_to_the_expected_tree() {
 }
 
 #[test]
-fn truncated_fixture_gives_a_partial_tree_with_the_flag_and_no_panic() {
+fn short_read_fixture_is_damaged_not_truncated() {
+    // FEAT-002 T5 / D-103: `truncated.pst` was born in FEAT-001 as the
+    // "truncation" fixture, but its cause is a short read, not a cap hit. The
+    // assertion is not dropped, it is narrowed to the two-bit semantics.
     let outcome = open(fixture("truncated.pst").to_str().unwrap()).expect("truncated.pst opens");
     close(outcome.handle);
 
-    // Postfach and Inbox resolve fully; Archive and Sent fall past EOF.
+    // Postfach and Inbox resolve; Archive's and Sent's NPTRs fall past EOF.
     let names: Vec<&str> = outcome.tree.iter().map(|n| n.name.as_str()).collect();
     assert_eq!(names, ["", "Postfach", "Inbox"]);
-    assert!(outcome.flags.contains(OpenFlags::TRUNCATED), "AC-09 flag");
+    assert!(outcome.flags.contains(OpenFlags::DAMAGED), "AC-03 cause is damage");
+    assert!(
+        !outcome.flags.contains(OpenFlags::TRUNCATED),
+        "a short read is not a cap hit (D-103 narrowing of bit 0)"
+    );
+    let flagged: Vec<u64> = outcome.tree.iter().filter(|n| n.damaged).map(|n| n.id).collect();
+    assert_eq!(
+        flagged,
+        [1, 2],
+        "Postfach lost Sent's reference, Inbox lost Archive's (D-105)"
+    );
     assert_eq!(outcome.total_folders, 2);
+}
+
+#[test]
+fn damaged_fixture_yields_a_partial_tree_and_flags_the_parent() {
+    // AC-03: damaged.pst opens OK with a partial tree, bit 1 set, bit 0 clear,
+    // and the folder whose child reference is cut by EOF flagged.
+    let outcome = open(fixture("damaged.pst").to_str().unwrap()).expect("damaged.pst opens");
+    close(outcome.handle);
+
+    let ids: Vec<u64> = outcome.tree.iter().map(|n| n.id).collect();
+    assert_eq!(ids, [0, 1, 2, 3], "Sent never resolves: its NPTR is cut by EOF");
+    assert!(outcome.flags.contains(OpenFlags::DAMAGED), "AC-03 bit 1");
+    assert!(
+        !outcome.flags.contains(OpenFlags::TRUNCATED),
+        "the walk ended because a reference failed, not because a cap was hit"
+    );
+    let flagged: Vec<u64> = outcome.tree.iter().filter(|n| n.damaged).map(|n| n.id).collect();
+    assert_eq!(flagged, [1], "only Postfach lost a child reference (D-105)");
+    assert_eq!(outcome.total_folders, 3);
 }
 
 #[test]
@@ -178,6 +210,10 @@ fn no_folders_fixture_keeps_only_the_root_container() {
     assert_eq!(outcome.tree.len(), 1);
     assert_eq!(outcome.total_folders, 0, "empty-state signal for the UI (§4)");
     assert!(!outcome.flags.contains(OpenFlags::TRUNCATED));
+    assert!(
+        !outcome.flags.contains(OpenFlags::DAMAGED),
+        "FR-BROW-007 / D-106: a zero-folder tree is a valid PST_OK, not an error state"
+    );
 }
 
 #[test]
@@ -190,6 +226,10 @@ fn node_cap_truncates_at_10_000_nodes_within_the_read_bound() {
     let walk = structure::walk(&mut file, &head).expect("chain walk completes without failing");
 
     assert!(walk.flags.contains(OpenFlags::TRUNCATED), "cap must flag, not fail");
+    assert!(
+        !walk.flags.contains(OpenFlags::DAMAGED),
+        "AC-04: every reference that was tried resolved; only the cap stopped the walk"
+    );
     // root + 9 999 folders popped before the cap breaks the loop.
     assert_eq!(walk.tree.len(), structure::NODE_CAP);
     assert!(
@@ -212,6 +252,14 @@ fn unknown_subnode_class_is_skipped_not_fatal() {
         !outcome.flags.contains(OpenFlags::TRUNCATED),
         "skipping is not truncation"
     );
+    assert!(
+        outcome.flags.contains(OpenFlags::DAMAGED),
+        "an unresolvable subnode is a failed reference (§3.1)"
+    );
+    assert!(
+        outcome.tree.iter().any(|n| n.id == 1 && n.damaged),
+        "Postfach's Inbox reference never resolved (D-105)"
+    );
 }
 
 #[test]
@@ -224,7 +272,48 @@ fn name_record_deviation_yields_empty_name_not_failure() {
     let sent = outcome.tree.iter().find(|n| n.id == 4).expect("Sent still in tree");
     assert_eq!(sent.name, "", "unusable name record -> empty name, node kept");
     assert_eq!(sent.mail_count, 2);
-    assert!(!outcome.flags.contains(OpenFlags::TRUNCATED));
+    assert!(
+        !outcome.flags.contains(OpenFlags::TRUNCATED),
+        "the walk finished; no cap was hit"
+    );
+    assert!(
+        outcome.flags.contains(OpenFlags::DAMAGED),
+        "the unusable name record is a failed reference (§5)"
+    );
+    assert!(
+        outcome.tree.iter().any(|n| n.id == 1 && n.damaged),
+        "the parent of the unusable record is the damaged one (D-105)"
+    );
+    assert!(
+        !sent.damaged,
+        "Sent itself has no child references, so its subtree is not incomplete"
+    );
+}
+
+#[test]
+fn every_fixture_surfaces_as_a_value_never_a_panic() {
+    // AC-07: no fixture may panic the open path — each one ends in a value.
+    // Expected outcomes: (fixture, opens OK?).
+    let corpus = [
+        ("garbage.bin", false),
+        ("encrypted.pst", false),
+        ("damaged.pst", true),
+        ("truncated.pst", true),
+        ("no-folders.pst", true),
+    ];
+    for (name, opens_ok) in corpus {
+        let path = fixture(name);
+        let outcome = open(path.to_str().unwrap());
+        match outcome {
+            Ok(o) => {
+                assert!(opens_ok, "{name} opened but was expected to fail");
+                close(o.handle);
+            }
+            Err(e) => {
+                assert!(!opens_ok, "{name} failed with {e:?} but was expected to open");
+            }
+        }
+    }
 }
 
 #[test]

@@ -2,17 +2,20 @@
 //! (technical-design §3.1 stages 3–4, §5.1 caps, D-005/D-006).
 //!
 //! The walk is breadth-first (parents before children, §3.1) and is hard
-//! bounded: 2 MiB of reads, 2 s elapsed, 10 000 nodes. Hitting a cap sets
-//! `OpenFlags::TRUNCATED` instead of failing — a partial tree is a valid
-//! outcome (AC-09, NFR-PERF-003). Unknown subnode classes are skipped, not
-//! fatal (§5.1). The fixture layout this parser is built against is the one
+//! bounded: 2 MiB of reads, 2 s elapsed, 10 000 nodes. Neither failure mode
+//! aborts the walk — a partial tree is a valid outcome (AC-09, NFR-PERF-003) —
+//! but the two causes are reported on different bits (§3.1, D-103): a cap hit
+//! sets `OpenFlags::TRUNCATED` (bit 0), a short read or an unusable record
+//! sets `OpenFlags::DAMAGED` (bit 1) and marks the affected parent node
+//! `damaged` (D-105). Unknown subnode classes are skipped, not fatal (§5.1).
+//! The fixture layout this parser is built against is the one
 //! `tests/fixtures/gen/gen.rs` emits, confirmed empirically against the
 //! corpus (design §8 open item 2, pinned by task 4).
 
 use crate::open::{FolderNode, OpenFlags, PstError};
 use super::header::HeaderInfo;
 use super::read;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 // --- layout constants, verified against the fixtures (gen/gen.rs) ---
@@ -92,13 +95,19 @@ fn le_u64(b: &[u8], at: usize) -> Option<u64> {
 /// MS-PST's PNAME record both cap there). A record whose class is not 10, or
 /// whose declared length is unusable, yields an empty name — the node is kept
 /// with no name rather than the walk failing.
-fn extract_name(reader: &mut BoundedReader, name_ref: u64) -> Result<String, PstError> {
+///
+/// The second return value is whether the name record was usable: §5 keeps the
+/// empty-name tolerance but counts the record as a failure, which marks the
+/// parent damaged (D-105). A folder with no name reference at all (`name_ref ==
+/// 0`) is not a failure — the record is simply absent, as for the root
+/// container.
+fn extract_name(reader: &mut BoundedReader, name_ref: u64) -> Result<(String, bool), PstError> {
     if name_ref == 0 {
-        return Ok(String::new());
+        return Ok((String::new(), true));
     }
     let rec = reader.read(name_ref, CLASS10_SIZE)?;
     if rec.len() < CLASS10_SIZE || le_u32(&rec, CLASS10_CLASS) != Some(CLASS_NAME) {
-        return Ok(String::new());
+        return Ok((String::new(), false));
     }
     let units = le_u32(&rec, CLASS10_NAME_LEN).unwrap_or(0).min(NAME_MAX_UNITS as u32) as usize;
     let mut code_units = Vec::with_capacity(units);
@@ -111,7 +120,7 @@ fn extract_name(reader: &mut BoundedReader, name_ref: u64) -> Result<String, Pst
     }
     // from_utf16_lossy handles surrogate pairs; an orphan half becomes U+FFFD
     // rather than aborting the walk.
-    Ok(String::from_utf16_lossy(&code_units))
+    Ok((String::from_utf16_lossy(&code_units), true))
 }
 
 /// Resolve the root container from the NAFR (stage 3) and walk the folder
@@ -145,7 +154,14 @@ pub fn walk(file: &mut std::fs::File, header: &HeaderInfo) -> Result<WalkOutcome
     }
 
     let mut tree = Vec::new();
+    // Two distinct failure causes, two bits (D-103): a cap hit truncates, a
+    // short read or an unusable record damages.
     let mut truncated = false;
+    let mut damaged = false;
+    // Which folder ids lost a child reference (D-105). Breadth-first order
+    // means a parent is always pushed before its children are popped, so every
+    // id inserted here is present in `tree` when the walk ends.
+    let mut damaged_ids: HashSet<u64> = HashSet::new();
 
     // The root container is a node, not a folder: id 0, no name, depth 0.
     tree.push(FolderNode {
@@ -155,8 +171,8 @@ pub fn walk(file: &mut std::fs::File, header: &HeaderInfo) -> Result<WalkOutcome
         name: String::new(),
         mail_count: 0,
         count_provisional: false,
-        // The root container carries the flag too (§4: "root and folders
-        // alike"). Unset until the walk rules in T5 (D-105) produce it.
+        // The root container carries the flag too (§3.1); the post-pass after
+        // the walk fills it in (D-105).
         damaged: false,
     });
 
@@ -177,18 +193,31 @@ pub fn walk(file: &mut std::fs::File, header: &HeaderInfo) -> Result<WalkOutcome
 
         let nptr = reader.read(nptr_ref, NPTR_SIZE)?;
         if nptr.len() < NPTR_SIZE {
-            truncated = true;
+            // Short read: this reference never became a folder, so the parent's
+            // subtree is provably incomplete (§3.1, D-105) — not a cap hit.
+            damaged = true;
+            damaged_ids.insert(parent_id);
             continue;
         }
         let btree_ref = le_u64(&nptr, NPTR_BTREE).unwrap_or(0);
         let node = reader.read(btree_ref, CLASS3_SIZE)?;
         if node.len() < CLASS3_SIZE || le_u32(&node, CLASS3_CLASS) != Some(CLASS_FOLDER) {
-            // Unknown subnode class: skipped, not fatal (§5.1).
+            // Unknown subnode class: skipped, not fatal (§5.1). The reference
+            // still failed to resolve, so the parent is damaged (§3.1).
+            damaged = true;
+            damaged_ids.insert(parent_id);
             continue;
         }
 
         let id = le_u64(&nptr, NPTR_ID).unwrap_or(0);
-        let name = extract_name(&mut reader, le_u64(&nptr, NPTR_NAME).unwrap_or(0))?;
+        let (name, name_record_ok) =
+            extract_name(&mut reader, le_u64(&nptr, NPTR_NAME).unwrap_or(0))?;
+        if !name_record_ok {
+            // §5: the empty-name tolerance stays, but an unusable name record
+            // counts as a failed reference for the parent.
+            damaged = true;
+            damaged_ids.insert(parent_id);
+        }
         tree.push(FolderNode {
             id,
             parent_id: Some(parent_id),
@@ -197,7 +226,7 @@ pub fn walk(file: &mut std::fs::File, header: &HeaderInfo) -> Result<WalkOutcome
             mail_count: le_u32(&nptr, NPTR_COUNT).unwrap_or(0),
             // Entries are only enumerated by FEAT-003; the UI shows "≈" (§4).
             count_provisional: true,
-            // Unset until the walk rules in T5 (D-105) produce it.
+            // Set below, once every child reference of every node has been tried.
             damaged: false,
         });
 
@@ -209,9 +238,26 @@ pub fn walk(file: &mut std::fs::File, header: &HeaderInfo) -> Result<WalkOutcome
         }
     }
 
+    // D-105: a folder is damaged exactly when one of its child references failed
+    // to resolve. Breadth-first order guarantees every id recorded here is
+    // already in the tree, so the flag can be applied in one pass at the end.
+    for node in &mut tree {
+        if damaged_ids.contains(&node.id) {
+            node.damaged = true;
+        }
+    }
+
+    let mut flags = OpenFlags::default();
+    if truncated {
+        flags.0 |= OpenFlags::TRUNCATED.0;
+    }
+    if damaged {
+        flags.0 |= OpenFlags::DAMAGED.0;
+    }
+
     Ok(WalkOutcome {
         tree,
-        flags: if truncated { OpenFlags::TRUNCATED } else { OpenFlags::default() },
+        flags,
         bytes_read: reader.bytes_read,
     })
 }

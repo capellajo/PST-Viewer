@@ -35,6 +35,8 @@
 #include <QTemporaryDir>
 #include <QTreeView>
 
+#include "cap_fixture.h"
+
 #include "../src/folder_tree_delegate.h"
 #include "../src/open_controller.h"
 #include "../src/shell_window.h"
@@ -274,8 +276,11 @@ void TestTokenRendering::bannerRoleSwapPicksWarningTokens() {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     OpenController controller((dir.path() + "/open.log").toStdString());
-    /* A truncated file opens (ok) but raises the warning banner (§4 fixture note). */
-    QVERIFY(controller.openPst(fixture("truncated.pst")).ok);
+    /* Warning banner on a real cap hit: since D-103 narrowed bit 0 to
+       cap-truncation, `truncated.pst` (a short read) no longer raises it. */
+    const QString capFile = cap_fixture::path(dir);
+    QVERIFY(!capFile.isEmpty());
+    QVERIFY(controller.openPst(capFile).ok);
     QVERIFY(controller.bannerKind() == OpenController::Warning);
 
     ShellWindow window(controller, tokens, Light);
