@@ -10,6 +10,9 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 
 /// One folder row as it comes back out of the index (§3.3).
+///
+/// `damaged` is the FEAT-002 column added by migration 0002 (§4): a folder
+/// whose child reference could not be resolved (D-105).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FolderRow {
     pub id: u64,
@@ -18,6 +21,7 @@ pub struct FolderRow {
     pub depth: u32,
     pub mail_count: u32,
     pub count_provisional: bool,
+    pub damaged: bool,
     pub indexed_at: String,
 }
 
@@ -80,10 +84,16 @@ struct Migration {
     sql: &'static str,
 }
 
-const MIGRATIONS: &[Migration] = &[Migration {
-    number: 1,
-    sql: include_str!("migrations/0001_folders.sql"),
-}];
+const MIGRATIONS: &[Migration] = &[
+    Migration {
+        number: 1,
+        sql: include_str!("migrations/0001_folders.sql"),
+    },
+    Migration {
+        number: 2,
+        sql: include_str!("migrations/0002_folder_damage.sql"),
+    },
+];
 
 const DOWN_MARKER: &str = "-- down";
 
@@ -216,8 +226,8 @@ impl FolderStore {
         tx.execute("DELETE FROM folders WHERE pst_key = ?1", params![pst_key])?;
         for n in tree {
             tx.execute(
-                "INSERT INTO folders (pst_key, id, parent_id, name, depth, mail_count, count_provisional, indexed_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, strftime('%Y-%m-%dT%H:%M:%SZ','now'))",
+                "INSERT INTO folders (pst_key, id, parent_id, name, depth, mail_count, count_provisional, damaged, indexed_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, strftime('%Y-%m-%dT%H:%M:%SZ','now'))",
                 params![
                     pst_key,
                     n.id as i64,
@@ -226,6 +236,9 @@ impl FolderStore {
                     n.depth as i64,
                     n.mail_count as i64,
                     i64::from(n.count_provisional),
+                    // §4: the damage flag travels with the node (D-105); the
+                    // root container carries it too, so root damage is visible.
+                    i64::from(n.damaged),
                 ],
             )?;
         }
@@ -238,7 +251,7 @@ impl FolderStore {
     pub fn all_folders(&self, pst_key: &str) -> Result<Vec<FolderRow>, IndexError> {
         let conn = self.conn.borrow();
         let mut stmt = conn.prepare(
-            "SELECT id, parent_id, name, depth, mail_count, count_provisional, indexed_at
+            "SELECT id, parent_id, name, depth, mail_count, count_provisional, damaged, indexed_at
              FROM folders WHERE pst_key = ?1
              ORDER BY rowid",
         )?;
@@ -250,7 +263,8 @@ impl FolderStore {
                 depth: row.get::<_, i64>(3)? as u32,
                 mail_count: row.get::<_, i64>(4)? as u32,
                 count_provisional: row.get::<_, i64>(5)? != 0,
-                indexed_at: row.get::<_, String>(6)?,
+                damaged: row.get::<_, i64>(6)? != 0,
+                indexed_at: row.get::<_, String>(7)?,
             })
         })?;
         rows.collect::<Result<Vec<_>, _>>().map_err(IndexError::Sql)

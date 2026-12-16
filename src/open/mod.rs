@@ -32,6 +32,10 @@ pub struct FolderNode {
     pub name: String,
     pub mail_count: u32,
     pub count_provisional: bool,
+    /// Per-folder damage marker (D-105): a node whose child reference could
+    /// not be resolved. The field exists so the index can carry it (T1, §4);
+    /// the walk sets it only from T5 on, so it is `false` everywhere today.
+    pub damaged: bool,
 }
 
 /// Walk state carried in the outcome (§3.1: "bit 0: tree walk truncated").

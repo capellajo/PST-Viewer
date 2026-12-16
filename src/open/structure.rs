@@ -155,6 +155,9 @@ pub fn walk(file: &mut std::fs::File, header: &HeaderInfo) -> Result<WalkOutcome
         name: String::new(),
         mail_count: 0,
         count_provisional: false,
+        // The root container carries the flag too (§4: "root and folders
+        // alike"). Unset until the walk rules in T5 (D-105) produce it.
+        damaged: false,
     });
 
     let mut queue: VecDeque<(u64, u64, u32)> = VecDeque::new();
@@ -194,6 +197,8 @@ pub fn walk(file: &mut std::fs::File, header: &HeaderInfo) -> Result<WalkOutcome
             mail_count: le_u32(&nptr, NPTR_COUNT).unwrap_or(0),
             // Entries are only enumerated by FEAT-003; the UI shows "≈" (§4).
             count_provisional: true,
+            // Unset until the walk rules in T5 (D-105) produce it.
+            damaged: false,
         });
 
         for k in 0..3 {

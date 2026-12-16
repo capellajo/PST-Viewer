@@ -104,6 +104,7 @@ fn nested_fixture_walks_to_the_expected_tree() {
             name: String::new(),
             mail_count: 0,
             count_provisional: false,
+            damaged: false,
         },
         FolderNode {
             id: 1,
@@ -112,6 +113,7 @@ fn nested_fixture_walks_to_the_expected_tree() {
             name: "Postfach".into(),
             mail_count: 10,
             count_provisional: true,
+            damaged: false,
         },
         FolderNode {
             id: 2,
@@ -120,6 +122,7 @@ fn nested_fixture_walks_to_the_expected_tree() {
             name: "Inbox".into(),
             mail_count: 4,
             count_provisional: true,
+            damaged: false,
         },
         FolderNode {
             id: 4,
@@ -128,6 +131,7 @@ fn nested_fixture_walks_to_the_expected_tree() {
             name: "Sent".into(),
             mail_count: 2,
             count_provisional: true,
+            damaged: false,
         },
         FolderNode {
             id: 3,
@@ -136,6 +140,7 @@ fn nested_fixture_walks_to_the_expected_tree() {
             name: "Archive".into(),
             mail_count: 3,
             count_provisional: true,
+            damaged: false,
         },
     ];
     assert_eq!(outcome.tree, expected, "breadth-first tree with depths");
