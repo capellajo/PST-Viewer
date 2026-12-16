@@ -101,6 +101,80 @@ fn permission_denied_maps_to_io_permission() {
     assert_eq!(err, Some(PstError::IoPermission));
 }
 
+// FEAT-002 task 3 — the encrypted branch of stage 3 (§3.1, D-101, AC-01/02).
+// Order matters: `Encrypted` is only ever the answer once magic and version
+// have already passed.
+
+#[test]
+fn encrypted_fixture_is_classified_encrypted() {
+    assert_eq!(
+        open_err(fixture("encrypted.pst").to_str().unwrap()),
+        Some(PstError::Encrypted),
+        "valid magic, version 0x13, foreign GUID -> Encrypted (UC-001 3b)"
+    );
+}
+
+#[test]
+fn a_head_with_no_format_guid_at_all_reads_as_encrypted() {
+    // The zero-filled head that every fixture had before FEAT-002 T2 (§2
+    // divergence): D-101 deliberately classifies it as encrypted.
+    let path = temp_dir("zero-guid").join("zero-guid.pst");
+    let mut bytes = fs::read(fixture("clean.pst")).unwrap();
+    bytes[8..24].fill(0);
+    fs::write(&path, bytes).expect("write zero-guid head");
+    assert_eq!(open_err(path.to_str().unwrap()), Some(PstError::Encrypted));
+}
+
+#[test]
+fn the_guid_check_only_runs_after_magic_and_version_pass() {
+    // Garbage with a foreign GUID painted into the GUID window: the signature
+    // check still answers NotAPst, never Encrypted (§3.1 stage order).
+    let path = temp_dir("guid-order").join("garbage-guid.bin");
+    let mut bytes = fs::read(fixture("garbage.bin")).unwrap();
+    bytes[8..24].copy_from_slice(&[
+        0xD0, 0x41, 0x03, 0x2A, 0x7E, 0x33, 0x55, 0x01, 0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0xF0,
+    ]);
+    fs::write(&path, bytes).expect("write foreign-guid garbage");
+    assert_eq!(open_err(path.to_str().unwrap()), Some(PstError::NotAPst));
+
+    // Same foreign GUID on an ANSI version head: the version stage answers first.
+    let ansi = temp_dir("guid-order-ansi").join("ansi-foreign.pst");
+    let mut ansi_bytes = fs::read(fixture("clean.pst")).unwrap();
+    ansi_bytes[3] = 0x09;
+    ansi_bytes[8..24].copy_from_slice(&[
+        0xD0, 0x41, 0x03, 0x2A, 0x7E, 0x33, 0x55, 0x01, 0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0xF0,
+    ]);
+    fs::write(&ansi, ansi_bytes).expect("write ansi foreign-guid head");
+    assert_eq!(open_err(ansi.to_str().unwrap()), Some(PstError::UnsupportedFormat));
+}
+
+#[test]
+fn the_ansi_guid_alias_is_not_flagged_encrypted() {
+    // D-101 belt-and-braces alias: a 0x13 head carrying the ANSI GUID prefix is
+    // still readable-as-a-PST, not encrypted.
+    let path = temp_dir("ansi-alias").join("ansi-alias.pst");
+    let mut bytes = fs::read(fixture("clean.pst")).unwrap();
+    bytes[8] = 0x47;
+    bytes[9] = 0xF0;
+    fs::write(&path, bytes).expect("write ansi-alias head");
+    let outcome = open(path.to_str().unwrap()).expect("ANSI-prefixed GUID is recognized");
+    close(outcome.handle);
+}
+
+#[test]
+fn no_clean_fixture_is_false_positive_encrypted() {
+    // AC-02: the heuristic rejects nothing clean. Every GUID-bearing fixture
+    // passes the header stage — the guard is the test, not a footnote.
+    for name in ["clean.pst", "nested.pst", "no-folders.pst", "damaged.pst", "truncated.pst"] {
+        let path = fixture(name);
+        let mut file = read::open_read_only(path.to_str().unwrap()).expect("fixture readable");
+        let info = header::check_header(&mut file)
+            .unwrap_or_else(|e| panic!("{name} header check said {e:?}, expected a valid head"));
+        assert_eq!(info.format_version, 0x13, "{name} version");
+        assert_ne!(open_err(path.to_str().unwrap()), Some(PstError::Encrypted), "{name}");
+    }
+}
+
 #[test]
 fn valid_fixture_open_succeeds_and_close_is_safe() {
     let outcome = open(fixture("clean.pst").to_str().unwrap()).expect("clean.pst opens");

@@ -42,6 +42,11 @@ fn build_chain_fixture(count: usize) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(b"PST");
     out.extend_from_slice(&0x0000_0013u32.to_le_bytes());
+    // Pad byte at 7, then the recognized format GUID at header bytes 8..24
+    // (FEAT-002 D-101): the synthetic head must pass the same heuristic the
+    // generated fixtures are built with, mirroring `gen/gen.rs`.
+    out.resize(8, 0);
+    out.extend_from_slice(&[0xB8, 0x06]);
     out.resize(512, 0);
     // NAFR
     out.extend_from_slice(&1u64.to_le_bytes());
