@@ -15,7 +15,8 @@
 
 #include <stdint.h>
 
-#define PST_ABI_VERSION 1
+/* FEAT-002 D-103 bumps the version: pst_folder gained a field (§3.2). */
+#define PST_ABI_VERSION 2
 #define PST_ABI_ERROR_VARIANT_COUNT 9
 
 typedef enum {
@@ -38,6 +39,9 @@ typedef struct {
     const char* name;        /* UTF-8, owned by the result */
     uint32_t mail_count;
     uint8_t  provisional;    /* 1 = count may still grow (FEAT-003) */
+    uint8_t  damaged;        /* 1 = a child reference of this folder failed to
+                             * resolve, so its subtree is provably incomplete
+                             * (FEAT-002, D-105) */
 } pst_folder;
 
 typedef struct {
@@ -46,7 +50,9 @@ typedef struct {
     const pst_folder* folders;     /* contiguous array; NULL on error */
     uint32_t        folder_count;
     uint32_t        mail_estimate;
-    uint8_t         flags;         /* bit 0: tree walk truncated */
+    uint8_t         flags;         /* bit 0: walk stopped at a cap (truncated);
+                                    * bit 1: a reference failed to resolve
+                                    * somewhere in the walk (damaged) */
     const char*     detail;        /* UTF-8 diagnostic or NULL */
 } pst_open_result;
 

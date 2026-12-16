@@ -30,16 +30,18 @@ static_assert(PST_ERR_INTERNAL == 9, "PST_ERR_INTERNAL");
 // the highest code equals the error-variant count.
 static_assert(PST_ERR_INTERNAL == PST_ABI_ERROR_VARIANT_COUNT,
               "highest enum code must equal the error-variant count");
-static_assert(PST_ABI_VERSION == 1, "ABI version pinned to 1");
+static_assert(PST_ABI_VERSION == 2, "ABI version pinned to 2 (FEAT-002 D-103)");
 
 /* pst_folder layout: id@0, parent_id@8, depth@16, name@24, mail_count@32,
- * provisional@36, total 40 bytes. */
+ * provisional@36, damaged@37, total 40 bytes (the new byte slots into the
+ * existing trailing padding — the struct does not grow). */
 static_assert(sizeof(pst_folder) == 40, "pst_folder size (LP64)");
 static_assert(offsetof(pst_folder, parent_id) == 8, "pst_folder.parent_id");
 static_assert(offsetof(pst_folder, depth) == 16, "pst_folder.depth");
 static_assert(offsetof(pst_folder, name) == 24, "pst_folder.name");
 static_assert(offsetof(pst_folder, mail_count) == 32, "pst_folder.mail_count");
 static_assert(offsetof(pst_folder, provisional) == 36, "pst_folder.provisional");
+static_assert(offsetof(pst_folder, damaged) == 37, "pst_folder.damaged");
 
 /* pst_open_result layout: code@0, handle@8, folders@16, folder_count@24,
  * mail_estimate@28, flags@32, detail@40, total 48 bytes. */

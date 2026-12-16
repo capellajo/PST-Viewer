@@ -17,7 +17,8 @@ use crate::open::{close, open, OpenFlags, PstError, PstHandle};
 use std::ffi::{CStr, CString};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-pub const PST_ABI_VERSION: u32 = 1;
+/// §3.2: version 2 because FEAT-002 (D-103) added `damaged` to `pst_folder`.
+pub const PST_ABI_VERSION: u32 = 2;
 /// Number of error variants in `PstError` — must equal the C enum's
 /// highest code (`PST_ERR_INTERNAL == 9`) and the header's
 /// `PST_ABI_ERROR_VARIANT_COUNT`.
@@ -44,6 +45,9 @@ pub struct PstFolderAbi {
     pub name: *const u8,
     pub mail_count: u32,
     pub provisional: u8,
+    /// FEAT-002 (D-105): 1 when a child reference of this folder failed to
+    /// resolve, so its subtree is provably incomplete.
+    pub damaged: u8,
 }
 
 /// `pst_open_result` (§3.2), field-for-field.
@@ -114,6 +118,7 @@ fn marshal(out: &mut PstOpenResultAbi, handle: PstHandle, tree: &[crate::open::F
                 .into_raw() as *const u8,
             mail_count: node.mail_count,
             provisional: node.count_provisional as u8,
+            damaged: node.damaged as u8,
         })
         .collect();
     let count = folders.len();
@@ -124,7 +129,10 @@ fn marshal(out: &mut PstOpenResultAbi, handle: PstHandle, tree: &[crate::open::F
     out.handle = handle;
     out.folder_count = count as u32;
     out.mail_estimate = estimate;
-    out.flags = flags.contains(OpenFlags::TRUNCATED) as u8;
+    // §3.2 flags byte: bit 0 = the walk stopped at a cap, bit 1 = a reference
+    // failed to resolve somewhere in the walk (FEAT-002, D-103).
+    out.flags = (flags.contains(OpenFlags::TRUNCATED) as u8)
+        | (flags.contains(OpenFlags::DAMAGED) as u8) << 1;
     // An empty array must be NULL, not Vec::as_ptr's dangling non-null
     // pointer: rule 3 makes the caller's pst_result_free the owner, and a
     // dangling pointer there is not a valid allocation to reclaim.

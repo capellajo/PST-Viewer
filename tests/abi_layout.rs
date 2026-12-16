@@ -14,6 +14,9 @@ fn pst_folder_layout_matches_the_header() {
     assert_eq!(std::mem::offset_of!(PstFolderAbi, name), 24);
     assert_eq!(std::mem::offset_of!(PstFolderAbi, mail_count), 32);
     assert_eq!(std::mem::offset_of!(PstFolderAbi, provisional), 36);
+    // FEAT-002 D-103: `damaged` slots into the trailing padding, so the
+    // struct gains a field without growing (§3.2).
+    assert_eq!(std::mem::offset_of!(PstFolderAbi, damaged), 37);
 }
 
 #[test]
@@ -49,5 +52,6 @@ fn every_error_variant_maps_to_its_header_code() {
     for (error, expected_code) in variants {
         assert_eq!(pstcore::abi::map_error(&error), expected_code);
     }
-    assert_eq!(PST_ABI_VERSION, 1);
+    // Layout changed (pst_folder.damaged), so the version moved 1 -> 2 (§3.2).
+    assert_eq!(PST_ABI_VERSION, 2);
 }
