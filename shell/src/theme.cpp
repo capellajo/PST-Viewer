@@ -147,6 +147,15 @@ QString buildQss(const Tokens& tokens, ThemeRole role) {
            QStringLiteral("; color: ") + warning +
            QStringLiteral("; border: ") + hair + QStringLiteral(" solid ") + border +
            QStringLiteral("; border-radius: ") + radiusSm + QStringLiteral("; }\n");
+    /* Banner line 2 (ui-design §3, U-008): the meta line shares the banner's
+     * tint but speaks in --color-text-muted at --text-meta. No border — it is
+     * the second line of the same box, not a second banner (U-011). */
+    qss += QStringLiteral("#banner-meta-error { background: ") + dangerSoft +
+           QStringLiteral("; color: ") + muted +
+           QStringLiteral("; font-size: ") + meta + QStringLiteral("; }\n");
+    qss += QStringLiteral("#banner-meta-warning { background: ") + warningSoft +
+           QStringLiteral("; color: ") + muted +
+           QStringLiteral("; font-size: ") + meta + QStringLiteral("; }\n");
     return qss;
 }
 

@@ -6,6 +6,7 @@ void FolderTreeModel::setFolders(const pst_folder* folders, uint32_t count) {
     beginResetModel();
     nodes_.clear();
     roots_.clear();
+    damagedNames_.clear();
 
     if (folders && count > 0) {
         nodes_.reserve(count);
@@ -16,6 +17,11 @@ void FolderTreeModel::setFolders(const pst_folder* folders, uint32_t count) {
             node.name = folders[i].name ? QString::fromUtf8(folders[i].name) : QString();
             node.mailCount = folders[i].mail_count;
             node.provisional = folders[i].provisional != 0;
+            node.damaged = folders[i].damaged != 0;
+            if (node.damaged) {
+                /* UTF-8 copy taken before pst_result_free (§3.2 rule 3). */
+                damagedNames_.emplace_back(folders[i].name ? folders[i].name : "");
+            }
             nodes_.push_back(node);
             byId[folders[i].id] = static_cast<int>(i);
         }
@@ -76,10 +82,16 @@ QModelIndex FolderTreeModel::parent(const QModelIndex& child) const {
 }
 
 QVariant FolderTreeModel::data(const QModelIndex& idx, int role) const {
-    if (!idx.isValid() || role != Qt::DisplayRole) {
+    if (!idx.isValid()) {
         return QVariant();
     }
     const Node& node = nodes_[static_cast<int>(idx.internalId())];
+    if (role == DamagedRole) {
+        return node.damaged;  /* view-side marker; never a raw ABI value (NFR-USE-002) */
+    }
+    if (role != Qt::DisplayRole) {
+        return QVariant();
+    }
     if (idx.column() == Column::Name) {
         return node.name;
     }

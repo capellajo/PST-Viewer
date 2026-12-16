@@ -49,6 +49,13 @@ ShellWindow::ShellWindow(OpenController& controller, const Tokens& tokens, Theme
     bannerLabel_->setWordWrap(true);
     bannerLabel_->hide();
 
+    /* Banner line 2 (ui-design §3): the meta line under line 1, muted at the
+     * meta size. Its object name — and hence its tint — is picked per role in
+     * refresh(), like line 1's. */
+    bannerMetaLabel_ = new QLabel(treePane_);
+    bannerMetaLabel_->setWordWrap(true);
+    bannerMetaLabel_->hide();
+
     placeholderLabel_ = new QLabel(QString::fromStdString(messages::emptyTree()), treePane_);
     placeholderLabel_->setObjectName(QStringLiteral("placeholder"));
 
@@ -59,6 +66,7 @@ ShellWindow::ShellWindow(OpenController& controller, const Tokens& tokens, Theme
     treeView_->hide();
 
     treeLayout->addWidget(bannerLabel_);
+    treeLayout->addWidget(bannerMetaLabel_);
     treeLayout->addWidget(placeholderLabel_);
     treeLayout->addWidget(treeView_);
 
@@ -109,20 +117,34 @@ void ShellWindow::dropEvent(QDropEvent* event) {
 
 void ShellWindow::refresh() {
     if (controller_.bannerKind() != OpenController::None) {
+        const bool isError = controller_.bannerKind() == OpenController::Error;
         /* The generated QSS styles #banner-error / #banner-warning — the role
          * picks the semantic token pair, the values come from tokens.json. */
-        bannerLabel_->setObjectName(controller_.bannerKind() == OpenController::Error
-                                     ? QStringLiteral("banner-error")
-                                     : QStringLiteral("banner-warning"));
+        bannerLabel_->setObjectName(isError ? QStringLiteral("banner-error")
+                                            : QStringLiteral("banner-warning"));
+        /* ui-design §3: the meta line is the banner's second line, so it wears
+         * the same tint at --text-meta / --color-text-muted (U-008). */
+        bannerMetaLabel_->setObjectName(isError ? QStringLiteral("banner-meta-error")
+                                                : QStringLiteral("banner-meta-warning"));
         /* Qt polishes a widget's style when it is created, so an object-name
          * change afterwards does not re-run the QSS name selectors on its own;
          * without this re-polish the banner stays unstyled. */
         bannerLabel_->style()->polish(bannerLabel_);
+        bannerMetaLabel_->style()->polish(bannerMetaLabel_);
         bannerLabel_->setText(controller_.bannerText());
         bannerLabel_->show();
+        if (controller_.bannerMeta().isEmpty()) {
+            bannerMetaLabel_->clear();
+            bannerMetaLabel_->hide();
+        } else {
+            bannerMetaLabel_->setText(controller_.bannerMeta());
+            bannerMetaLabel_->show();
+        }
     } else {
         bannerLabel_->clear();
         bannerLabel_->hide();
+        bannerMetaLabel_->clear();
+        bannerMetaLabel_->hide();
     }
 
     const bool hasFolders = controller_.model().rowCount() > 0;

@@ -12,16 +12,26 @@
 
 #include <QAbstractItemModel>
 #include <QString>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
 #include "pst_abi.h"
 
+/* Damage is carried on the payload (pst_abi.h, FEAT-002/D-105): a folder whose
+ * child reference provably failed to resolve is flagged, and the tree view
+ * reads it through DamagedRole (ui-design §3, U-009). The names are kept as
+ * UTF-8 std::string so the message builder stays Qt-free. */
 class FolderTreeModel : public QAbstractItemModel {
 public:
     enum Column { Name = 0, Count = 1 };
+    enum Role { DamagedRole = Qt::UserRole + 1 };
 
     void setFolders(const pst_folder* folders, uint32_t count);
+
+    int totalFolderCount() const { return static_cast<int>(nodes_.size()); }
+    int damagedFolderCount() const { return static_cast<int>(damagedNames_.size()); }
+    const std::vector<std::string>& damagedNames() const { return damagedNames_; }
 
     int rowCount(const QModelIndex& parent = QModelIndex()) const override;
     int columnCount(const QModelIndex& parent = QModelIndex()) const override;
@@ -34,12 +44,14 @@ private:
         QString name;
         uint32_t mailCount = 0;
         bool provisional = false;
+        bool damaged = false;
         int parentIdx = -1;
         std::vector<int> children;
     };
 
     std::vector<Node> nodes_;
     std::vector<int> roots_;
+    std::vector<std::string> damagedNames_;
 };
 
 #endif /* PST_SHELL_FOLDER_TREE_MODEL_H */

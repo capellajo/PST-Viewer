@@ -11,13 +11,18 @@
  *    size.text.meta and the name column at size.text.body;
  *  - the region widths honour treeWidth/treeMin/listMin/detailMin;
  *  - the error banner renders with the danger token pair and the warning
- *    banner with the warning pair (the role, not the widget, picks the pair);
+ *    banner with the warning pair (the role, not the widget, picks the pair),
+ *    and the banner's meta line shares that tint while speaking in
+ *    --color-text-muted at size.text.meta (ui-design §3, U-008);
  *  - the delegate's row states (selected bar, primary-soft fill) reach pixels
  *    and the token row height is what the view actually lays out;
  *  - the toolbar/status-bar heights are composed from tokens
  *    (technical-design §8 escalation 2), not literals.
  */
 #include <QtTest>
+
+#include <algorithm>
+#include <vector>
 
 #include <QApplication>
 #include <QFile>
@@ -93,6 +98,7 @@ private slots:
     void renderedTreeRowDark();
     void bannerUsesDangerTokens();
     void bannerRoleSwapPicksWarningTokens();
+    void bannerMetaLineUsesMutedMetaTokens();
     void selectionStateReachesPixels();
     void countColumnUsesMetaSize();
     void heightsComposedFromTokens();
@@ -158,7 +164,8 @@ void TestTokenRendering::generatedQssIsTokenValues() {
         QStringLiteral("#list-pane"), QStringLiteral("#detail-pane"),
         QStringLiteral("QTreeView"), QStringLiteral("QTreeView::item"),
         QStringLiteral("#placeholder"), QStringLiteral("#banner-error"),
-        QStringLiteral("#banner-warning")};
+        QStringLiteral("#banner-warning"),
+        QStringLiteral("#banner-meta-error"), QStringLiteral("#banner-meta-warning")};
     for (const QString& selector : selectors) {
         QVERIFY(light.contains(selector));
         QVERIFY(dark.contains(selector));
@@ -297,6 +304,143 @@ void TestTokenRendering::bannerRoleSwapPicksWarningTokens() {
     QVERIFY(hasColorNear(img, QColor(tokens.color("warning-soft", Light)), 10));
     /* Same discriminant as the error banner: the danger foreground is absent. */
     QVERIFY(!hasColorNear(img, QColor(tokens.color("danger", Light)), 10));
+}
+
+/* The flat fill of a widget: its most frequent pixel, compared exactly. The
+ * two soft tints differ by less than a tolerance band can resolve (#fdf3f2 vs
+ * #fbf5e9), so the box is identified by its modal colour, not by proximity. */
+QColor modalColor(const QImage& img) {
+    QHash<QRgb, int> counts;
+    for (int y = 0; y < img.height(); ++y) {
+        for (int x = 0; x < img.width(); ++x) {
+            ++counts[img.pixel(x, y)];
+        }
+    }
+    QRgb best = 0;
+    int bestCount = 0;
+    for (auto it = counts.constBegin(); it != counts.constEnd(); ++it) {
+        if (it.value() > bestCount) {
+            bestCount = it.value();
+            best = it.key();
+        }
+    }
+    return QColor(best);
+}
+
+/* Mean squared distance between two colors — no sqrt needed for a comparison. */
+int colorDistance(const QColor& a, const QColor& b) {
+    const int dr = a.red() - b.red();
+    const int dg = a.green() - b.green();
+    const int db = a.blue() - b.blue();
+    return dr * dr + dg * dg + db * db;
+}
+
+/* The ink of a text widget: the mean of its darkest pixels. A 13 px antialiased
+ * glyph never paints a token's exact value on a soft background, so exact
+ * presence is the wrong test for small text — the ink's *nearest* token is.
+ * (Larger text, e.g. the tree rows, still hits its token exactly.) */
+QColor inkColor(const QImage& img) {
+    std::vector<QColor> pixels;
+    pixels.reserve(static_cast<std::size_t>(img.width()) * static_cast<std::size_t>(img.height()));
+    for (int y = 0; y < img.height(); ++y) {
+        for (int x = 0; x < img.width(); ++x) {
+            pixels.push_back(img.pixelColor(x, y));
+        }
+    }
+    const std::size_t ink = std::min<std::size_t>(pixels.size(), 300);
+    std::nth_element(pixels.begin(), pixels.begin() + ink, pixels.end(),
+                     [](const QColor& a, const QColor& b) {
+                         return a.red() + a.green() + a.blue() < b.red() + b.green() + b.blue();
+                     });
+    int r = 0, g = 0, b = 0;
+    for (std::size_t i = 0; i < ink; ++i) {
+        r += pixels[i].red();
+        g += pixels[i].green();
+        b += pixels[i].blue();
+    }
+    const int n = static_cast<int>(ink);
+    return QColor(r / n, g / n, b / n);
+}
+
+/* True when the grabbed text's ink is closer to `target` than to any other
+ * candidate role — the meta line speaks in --color-text-muted, never in the
+ * banner's semantic foreground or the plain text colour. */
+bool inkNearestTo(const QImage& img, const QColor& target, const std::vector<QColor>& others) {
+    const QColor ink = inkColor(img);
+    const int best = colorDistance(ink, target);
+    for (const QColor& other : others) {
+        if (colorDistance(ink, other) <= best) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* ui-design §3 (U-008): line 2 of the banner wears the banner's own tint, but
+ * speaks in --color-text-muted at --text-meta. Both kinds are checked, so the
+ * meta rule is proven token-driven for error *and* warning, not just one. */
+void TestTokenRendering::bannerMetaLineUsesMutedMetaTokens() {
+    const Tokens tokens = loadTokens();
+    QVERIFY(tokens.valid());
+    applyTheme(qApp, tokens, Light);
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    const int metaSize = tokens.dimension("size.text", "meta");
+
+    /* Error kind: encrypted.pst names a cause and gets the meta line (§3.3). */
+    {
+        OpenController controller((dir.path() + "/open-error.log").toStdString());
+        QVERIFY(!controller.openPst(fixture("encrypted.pst")).ok);
+        QVERIFY(!controller.bannerMeta().isEmpty());
+
+        ShellWindow window(controller, tokens, Light);
+        window.resize(1200, 600);
+        window.show();
+        QTest::qWait(200);
+
+        QLabel* meta = window.findChild<QLabel*>("banner-meta-error");
+        QVERIFY(meta != nullptr);
+        QVERIFY(meta->isVisible());
+        QCOMPARE(meta->font().pixelSize(), metaSize);
+
+        const QImage img = meta->grab().toImage();
+        /* The tint is a flat fill, so it is provable exactly; the ink is 13 px
+         * antialiased, so it is proven by which token it is nearest to. */
+        QCOMPARE(modalColor(img), QColor(tokens.color("danger-soft", Light)));
+        QVERIFY(inkNearestTo(img, QColor(tokens.color("text-muted", Light)),
+                             {QColor(tokens.color("danger", Light)),
+                              QColor(tokens.color("text", Light)),
+                              QColor(tokens.color("warning", Light))}));
+        /* The meta line never wears the banner's own semantic foreground. */
+        QVERIFY(!hasColorNear(img, QColor(tokens.color("danger", Light)), 10));
+    }
+
+    /* Warning kind: the same rule on the warning tint, driven by damage (U-011). */
+    {
+        OpenController controller((dir.path() + "/open-warning.log").toStdString());
+        QVERIFY(controller.openPst(fixture("damaged.pst")).ok);
+        QVERIFY(!controller.bannerMeta().isEmpty());
+
+        ShellWindow window(controller, tokens, Light);
+        window.resize(1200, 600);
+        window.show();
+        QTest::qWait(200);
+
+        QLabel* meta = window.findChild<QLabel*>("banner-meta-warning");
+        QVERIFY(meta != nullptr);
+        QVERIFY(meta->isVisible());
+        QCOMPARE(meta->font().pixelSize(), metaSize);
+
+        const QImage img = meta->grab().toImage();
+        QCOMPARE(modalColor(img), QColor(tokens.color("warning-soft", Light)));
+        QVERIFY(inkNearestTo(img, QColor(tokens.color("text-muted", Light)),
+                             {QColor(tokens.color("warning", Light)),
+                              QColor(tokens.color("text", Light)),
+                              QColor(tokens.color("danger", Light))}));
+        QVERIFY(!hasColorNear(img, QColor(tokens.color("warning", Light)), 10));
+    }
 }
 
 void TestTokenRendering::selectionStateReachesPixels() {

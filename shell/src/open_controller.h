@@ -36,6 +36,7 @@ public:
         uint32_t folderCount = 0;
         uint32_t mailEstimate = 0;
         bool truncated = false;
+        bool damaged = false;   /* §3.2 flags bit 1 (FEAT-002, D-105) */
     };
 
     using PathPicker = std::function<QString()>;
@@ -56,7 +57,8 @@ public:
     const FolderTreeModel& model() const { return model_; }
 
     BannerKind bannerKind() const { return bannerKind_; }
-    const QString& bannerText() const { return bannerText_; }
+    const QString& bannerText() const { return bannerText_; }   /* banner line 1 */
+    const QString& bannerMeta() const { return bannerMeta_; }   /* line 2, may be empty */
     const QString& statusText() const { return statusText_; }
     const QString& pstName() const { return pstName_; }
 
@@ -69,6 +71,7 @@ private:
     FolderTreeModel model_;
     BannerKind bannerKind_ = None;
     QString bannerText_;
+    QString bannerMeta_;
     QString statusText_;
     QString pstName_;
 };

@@ -5,6 +5,7 @@
 #include <QStyle>
 
 #include "folder_tree_model.h"
+#include "messages.h"
 
 namespace {
 
@@ -15,6 +16,12 @@ QString firstFamily(const QString& stack) {
         return QString();
     }
     return parts.at(0).trimmed().remove(QLatin1Char('"'));
+}
+
+/* The damage marker's text, taken from messages.h (NFR-USE-002: the row string
+ * has exactly one source). The leading space is the gap — no invented pixels. */
+QString damageSuffix() {
+    return QStringLiteral(" ") + QString::fromUtf8(messages::damagedSuffix().c_str());
 }
 
 }  // namespace
@@ -68,6 +75,20 @@ void FolderTreeDelegate::paint(QPainter* painter, const QStyleOptionViewItem& op
         painter->setPen(textColor_);
         painter->setFont(nameFont_);
         painter->drawText(option.rect, Qt::AlignLeft | Qt::AlignVCenter, text);
+
+        /* U-009 (ui-design SCR-DESK-003): a damaged node carries the text
+         * suffix "(unvollständig)" after its name — text, never colour alone
+         * (design.md §5 rule 6), and no icon (§9 gap 2). It is muted at the
+         * meta size, mirroring FEAT-001's `≈` provisional marker (U-006); the
+         * two markers are painted by orthogonal code paths and never merged. */
+        if (index.data(FolderTreeModel::DamagedRole).toBool()) {
+            const int nameAdvance = QFontMetrics(nameFont_).horizontalAdvance(text);
+            QRect suffixRect = option.rect;
+            suffixRect.setLeft(option.rect.left() + padding_ + nameAdvance);
+            painter->setPen(mutedColor_);
+            painter->setFont(countFont_);
+            painter->drawText(suffixRect, Qt::AlignLeft | Qt::AlignVCenter, damageSuffix());
+        }
     }
 }
 
@@ -81,6 +102,13 @@ void FolderTreeDelegate::paint(QPainter* painter, const QStyleOptionViewItem& op
 QSize FolderTreeDelegate::sizeHint(const QStyleOptionViewItem&,
                                    const QModelIndex& index) const {
     const QFont& font = index.column() == FolderTreeModel::Count ? countFont_ : nameFont_;
-    const int content = QFontMetrics(font).horizontalAdvance(index.data(Qt::DisplayRole).toString());
+    const QString text = index.data(Qt::DisplayRole).toString();
+    int content = QFontMetrics(font).horizontalAdvance(text);
+    /* A damaged row needs room for the suffix too, otherwise the marker would
+     * be clipped out of the 44 px row (ui-design §40: responsive note). */
+    if (index.column() == FolderTreeModel::Name &&
+        index.data(FolderTreeModel::DamagedRole).toBool()) {
+        content += QFontMetrics(countFont_).horizontalAdvance(damageSuffix());
+    }
     return QSize(content + 2 * padding_, rowHeight_);
 }

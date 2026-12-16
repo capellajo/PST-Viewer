@@ -23,8 +23,10 @@ public:
     ShellWindow(OpenController& controller, const Tokens& tokens, ThemeRole role);
 
     /* State accessors the done-when checks run against. */
-    QString bannerText() const { return bannerLabel_->text(); }
+    QString bannerText() const { return bannerLabel_->text(); }     /* line 1, verbatim row */
+    QString bannerMeta() const { return bannerMetaLabel_->text(); }  /* line 2, ui-design §3 */
     bool bannerVisible() const { return bannerLabel_->isVisible(); }
+    bool bannerMetaVisible() const { return bannerMetaLabel_->isVisible(); }
     int treeRowCount() const { return controller_.model().rowCount(); }
     bool treeVisible() const { return treeView_->isVisible(); }
     QString statusText() const { return statusLabel_->text(); }
@@ -53,6 +55,7 @@ private:
     QWidget* detailPane_;
     QAction* openAction_;
     QLabel* bannerLabel_;
+    QLabel* bannerMetaLabel_;
     QLabel* placeholderLabel_;
     QTreeView* treeView_;
     QLabel* statusLabel_;

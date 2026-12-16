@@ -1,4 +1,4 @@
-/* test_open_controller.cpp — T6 done-when, at the controller level:
+/* test_open_controller.cpp — T6 + T7 done-when, at the controller level:
  * 1. dialog and drag & drop both funnel into openPst and write the same
  *    §3.4 log record shape;
  * 2. clean.pst populates the model with the fixture's folders and counts;
@@ -8,7 +8,10 @@
  *    simulated drop;
  * 5. the §5.3 index write never changes the open outcome: with a usable
  *    PST_INDEX_DB the tree lands in the store, with an unusable one (or none)
- *    the open still returns PST_OK.
+ *    the open still returns PST_OK;
+ * 6. (T7) every §3.3 error code reaches its own banner row, the meta line
+ *    follows ui-design §3, damage surfaces as a warning plus the model role,
+ *    and PST_ERR_ARG keeps the row-1 fallback (D-104).
  *
  * Run with QT_QPA_PLATFORM=offscreen. Fixtures come from FIXTURES_DIR.
  */
@@ -17,9 +20,15 @@
 #include <QApplication>
 #include <QCoreApplication>
 #include <QDropEvent>
+#include <QFile>
 #include <QMimeData>
 #include <QTemporaryDir>
 #include <QUrl>
+
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <cstdlib>
 #include <fstream>
@@ -38,6 +47,13 @@ namespace {
 
 QString fixture(const char* name) {
     return QString(FIXTURES_DIR) + "/" + name;
+}
+
+/* A private copy of a fixture: the IO-cause tests must change a file's mode or
+ * hold a lock on it without touching the pinned corpus. */
+QString copyInto(const QTemporaryDir& dir, const char* name) {
+    const QString path = dir.path() + "/" + name;
+    return QFile::copy(fixture(name), path) ? path : QString();
 }
 
 std::vector<QString> logLines(const QString& path) {
@@ -89,6 +105,13 @@ private slots:
     void windowSurvivesError();
     void capHitShowsWarning();
     void shortReadIsNotATruncation();
+    void bannerRowsAndMetaFollowTheTable();
+    void missingFileShowsItsOwnRow();
+    void unreadableFileShowsItsOwnRow();
+    void lockedFileShowsItsOwnRow();
+    void encryptedShowsEncryptedBannerAndWindowSurvives();
+    void damagedFixtureSurfacesWarningRatioAndRole();
+    void argCodeKeepsTheRowOneFallback();
     void indexWriteRunsWhenConfigured();
     void indexWriteFailureNeverFailsTheOpen();
 };
@@ -223,8 +246,8 @@ void TestOpenController::capHitShowsWarning() {
 
 /* The FEAT-001 assertion that read bit 0 on `truncated.pst` is updated to the
  * narrowed semantics (D-103): a short read is a damage cause, not a truncation.
- * Bit 1 is not mirrored in the ABI yet (T6), so the observable state is a clean
- * open with no banner and the partial tree still delivered. */
+ * T6 mirrored bit 1 in the ABI (version 2), so the observable state is now the
+ * partial tree *plus* the damage banner — bit 0 stays clear. */
 void TestOpenController::shortReadIsNotATruncation() {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
@@ -233,9 +256,211 @@ void TestOpenController::shortReadIsNotATruncation() {
     const auto outcome = controller.openPst(fixture("truncated.pst"));
     QVERIFY(outcome.ok);
     QVERIFY(!outcome.truncated);
+    QVERIFY(outcome.damaged);
     QCOMPARE(outcome.folderCount, 2u);  /* partial tree: Postfach + Inbox (§4 fixture note) */
-    QCOMPARE(controller.bannerKind(), OpenController::None);
+    QCOMPARE(controller.bannerKind(), OpenController::Warning);
+    QCOMPARE(controller.bannerText(), QString::fromStdString(messages::damagedWarning()));
     QCOMPARE(controller.model().rowCount(), 1);
+
+    /* Both emitted folders lost a child reference, so none of them is readable:
+     * §5.1 counts every folder the walk could not resolve. */
+    FolderTreeModel& model = controller.model();
+    QCOMPARE(model.totalFolderCount(), 2);
+    QCOMPARE(model.damagedFolderCount(), 2);
+    QVERIFY(controller.statusText().contains(QString::fromStdString(
+        messages::readableRatio(0, 2))));
+    /* Line 2 names the unreadable folders (§3, U-011), not the cap. */
+    QVERIFY(!controller.bannerMeta().contains("Lesegrenze"));
+    QVERIFY(controller.bannerMeta().contains("Postfach"));
+}
+
+/* §3.3 is the single source of every banner row (NFR-USE-002); ui-design §3
+ * (U-008) adds line 2 only where a row names a cause without a next step. */
+void TestOpenController::bannerRowsAndMetaFollowTheTable() {
+    const std::string otherFile = "Bitte eine andere .pst-Datei auswählen.";
+    struct Row { int code; const std::string& text; bool meta; };
+    const Row rows[] = {
+        {PST_ERR_NOT_A_PST,   messages::notAPst(),      true},
+        {PST_ERR_IO_MISSING,  messages::ioMissing(),    false},
+        {PST_ERR_IO_PERM,     messages::ioPermission(), false},
+        {PST_ERR_IO_LOCKED,   messages::ioLocked(),     false},
+        {PST_ERR_UNSUPPORTED, messages::unsupported(),  true},
+        {PST_ERR_ENCRYPTED,   messages::encrypted(),    true},
+        {PST_ERR_BAD_STRUCT,  messages::badStruct(),    true},
+        {PST_ERR_INTERNAL,    messages::internal(),     true},
+    };
+    for (const Row& row : rows) {
+        QCOMPARE(messages::bannerFor(row.code), row.text);
+        QCOMPARE(messages::bannerMetaFor(row.code),
+                 row.meta ? otherFile : std::string());
+    }
+
+    /* D-104: PST_ERR_ARG has no row in §3.3 — line 1 keeps the fallback and
+     * line 2 stays empty, so the banner never invents a message. */
+    QCOMPARE(messages::bannerFor(PST_ERR_ARG), messages::notAPst());
+    QVERIFY(messages::bannerMetaFor(PST_ERR_ARG).empty());
+
+    /* U-011: exactly one banner per open. Damaged outranks truncated on line 1;
+     * when both bits are set line 2 names both facts. */
+    QCOMPARE(messages::warningFor(true, true), messages::damagedWarning());
+    QCOMPARE(messages::warningFor(false, true), messages::damagedWarning());
+    QCOMPARE(messages::warningFor(true, false), messages::truncatedWarning());
+    QCOMPARE(messages::warningFor(false, false), std::string());
+    const std::string bothBits = messages::damageBannerMeta(true, {"Postfach", "Inbox"});
+    QVERIFY(bothBits.find("Lesegrenze") != std::string::npos);
+    QVERIFY(bothBits.find("Postfach, Inbox") != std::string::npos);
+
+    /* §3 line 2 enumerates at most five names, then „… und N weitere". */
+    QCOMPARE(messages::folderList({"a", "b", "c", "d", "e", "f", "g"}),
+             std::string("a, b, c, d, e … und 2 weitere"));
+    QCOMPARE(messages::readableRatio(2, 3), std::string("2 von 3 Ordnern lesbar"));
+}
+
+/* AC-01: the missing-file cause gets its own row, not the row-1 fallback. */
+void TestOpenController::missingFileShowsItsOwnRow() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    OpenController controller((dir.path() + "/open.log").toStdString());
+
+    const auto outcome = controller.openPst(dir.path() + "/no-such-file.pst");
+    QVERIFY(!outcome.ok);
+    QCOMPARE(outcome.code, PST_ERR_IO_MISSING);
+    QCOMPARE(controller.bannerKind(), OpenController::Error);
+    QCOMPARE(controller.bannerText(), QString::fromStdString(messages::ioMissing()));
+    QVERIFY(controller.bannerMeta().isEmpty());  /* the row already names the step */
+    QCOMPARE(controller.model().rowCount(), 0);
+}
+
+/* AC-01: an unreadable file (mode 000, not root) reports the permission row. */
+void TestOpenController::unreadableFileShowsItsOwnRow() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString copy = copyInto(dir, "clean.pst");
+    QVERIFY(!copy.isEmpty());
+    QVERIFY(::chmod(copy.toUtf8().constData(), 0000) == 0);
+
+    OpenController controller((dir.path() + "/open.log").toStdString());
+    const auto outcome = controller.openPst(copy);
+    QVERIFY(!outcome.ok);
+    QCOMPARE(outcome.code, PST_ERR_IO_PERM);
+    QCOMPARE(controller.bannerKind(), OpenController::Error);
+    QCOMPARE(controller.bannerText(), QString::fromStdString(messages::ioPermission()));
+    QVERIFY(controller.bannerMeta().isEmpty());
+    QCOMPARE(controller.model().rowCount(), 0);
+
+    /* Restore the mode: the failure came from the mode, not from the file. */
+    QVERIFY(::chmod(copy.toUtf8().constData(), 0644) == 0);
+    QVERIFY(controller.openPst(copy).ok);
+}
+
+/* AC-02: an externally locked file reports the lock row (the T4 probe), and the
+ * same path opens once the holder releases it. */
+void TestOpenController::lockedFileShowsItsOwnRow() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString copy = copyInto(dir, "clean.pst");
+    QVERIFY(!copy.isEmpty());
+
+    const int holder = ::open(copy.toUtf8().constData(), O_RDONLY);
+    QVERIFY(holder >= 0);
+    QVERIFY(::flock(holder, LOCK_EX) == 0);
+
+    OpenController controller((dir.path() + "/open.log").toStdString());
+    const auto outcome = controller.openPst(copy);
+    QVERIFY(!outcome.ok);
+    QCOMPARE(outcome.code, PST_ERR_IO_LOCKED);
+    QCOMPARE(controller.bannerKind(), OpenController::Error);
+    QCOMPARE(controller.bannerText(), QString::fromStdString(messages::ioLocked()));
+    QVERIFY(controller.bannerMeta().isEmpty());
+
+    ::flock(holder, LOCK_UN);
+    ::close(holder);
+    QVERIFY(controller.openPst(copy).ok);
+}
+
+/* AC-03 + AC-06: an encrypted file is refused with its own row and the window
+ * keeps running on the placeholder tree. */
+void TestOpenController::encryptedShowsEncryptedBannerAndWindowSurvives() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    OpenController controller((dir.path() + "/open.log").toStdString());
+
+    const auto outcome = controller.openPst(fixture("encrypted.pst"));
+    QVERIFY(!outcome.ok);
+    QCOMPARE(outcome.code, PST_ERR_ENCRYPTED);
+    QCOMPARE(controller.bannerKind(), OpenController::Error);
+    QCOMPARE(controller.bannerText(), QString::fromStdString(messages::encrypted()));
+    QCOMPARE(controller.bannerMeta(),
+             QString::fromStdString("Bitte eine andere .pst-Datei auswählen."));
+    QCOMPARE(controller.model().rowCount(), 0);
+    QCOMPARE(controller.statusText(), QString::fromStdString(messages::emptyTree()));
+
+    Tokens tokens;
+    QVERIFY(Tokens::load(QStringLiteral(TOKENS_PATH), tokens));
+    ShellWindowProbe window(controller, tokens, Light);
+    window.show();
+    QVERIFY(window.isVisible());
+
+    QMimeData mime;
+    mime.setUrls({QUrl::fromLocalFile(fixture("encrypted.pst"))});
+    QDropEvent event(QPointF(10, 10), Qt::MoveAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    window.simulateDrop(&event);
+
+    QVERIFY(window.isVisible());                 /* AC-06: the app does not exit */
+    QVERIFY(window.bannerVisible());
+    QCOMPARE(window.bannerText(), QString::fromStdString(messages::encrypted()));
+    QVERIFY(window.bannerMetaVisible());
+    QCOMPARE(window.bannerMeta(),
+             QString::fromStdString("Bitte eine andere .pst-Datei auswählen."));
+    QCOMPARE(window.treeRowCount(), 0);
+    QVERIFY(!window.treeVisible());
+}
+
+/* AC-05 + §5.1: a provably clipped reference opens as a partial tree with the
+ * damage warning, the readable ratio and the flagged node in the model role. */
+void TestOpenController::damagedFixtureSurfacesWarningRatioAndRole() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    OpenController controller((dir.path() + "/open.log").toStdString());
+
+    const auto outcome = controller.openPst(fixture("damaged.pst"));
+    QVERIFY(outcome.ok);          /* AC-05: damage is not an error */
+    QVERIFY(outcome.damaged);
+    QVERIFY(!outcome.truncated);  /* no §5.1 cap was hit (D-103) */
+    QCOMPARE(outcome.folderCount, 3u);
+
+    QCOMPARE(controller.bannerKind(), OpenController::Warning);
+    QCOMPARE(controller.bannerText(), QString::fromStdString(messages::damagedWarning()));
+    QCOMPARE(controller.bannerMeta(), QString::fromUtf8("Postfach"));  /* the one clipped parent */
+
+    FolderTreeModel& model = controller.model();
+    QCOMPARE(model.totalFolderCount(), 3);
+    QCOMPARE(model.damagedFolderCount(), 1);
+    QVERIFY(controller.statusText().contains(
+        QString::fromUtf8("2 von 3 Ordnern lesbar")));
+
+    const QModelIndex postfach = model.index(0, FolderTreeModel::Name);
+    QCOMPARE(model.data(postfach, Qt::DisplayRole).toString(), QString("Postfach"));
+    QVERIFY(model.data(postfach, FolderTreeModel::DamagedRole).toBool());
+
+    const QModelIndex inbox = model.index(0, FolderTreeModel::Name, postfach);
+    QVERIFY(inbox.isValid());
+    QVERIFY(!model.data(inbox, FolderTreeModel::DamagedRole).toBool());
+}
+
+/* D-104 pinned at the window level: PST_ERR_ARG has no row, so line 1 keeps the
+ * fallback string. */
+void TestOpenController::argCodeKeepsTheRowOneFallback() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    OpenController controller((dir.path() + "/open.log").toStdString());
+
+    const auto outcome = controller.openPst(QString());
+    QVERIFY(!outcome.ok);
+    QCOMPARE(outcome.code, PST_ERR_ARG);
+    QCOMPARE(controller.bannerKind(), OpenController::Error);
+    QCOMPARE(controller.bannerText(), QString::fromStdString(messages::notAPst()));
+    QVERIFY(controller.bannerMeta().isEmpty());
 }
 
 void TestOpenController::indexWriteRunsWhenConfigured() {

@@ -33,15 +33,31 @@ OpenController::Outcome OpenController::openPst(const QString& path) {
         outcome.folderCount = result.folder_count;
         outcome.mailEstimate = result.mail_estimate;
         outcome.truncated = (result.flags & 1u) != 0;  /* §3.2 flags bit 0 */
+        outcome.damaged = (result.flags & 2u) != 0;    /* §3.2 flags bit 1 (D-105) */
         model_.setFolders(result.folders, result.folder_count);
-        bannerKind_ = outcome.truncated ? Warning : None;
-        bannerText_ = QString::fromStdString(messages::warningFor(outcome.truncated));
+        /* U-011: one banner for an open, damaged outranks truncated on line 1. */
+        bannerKind_ = (outcome.truncated || outcome.damaged) ? Warning : None;
+        bannerText_ = QString::fromStdString(
+            messages::warningFor(outcome.truncated, outcome.damaged));
+        bannerMeta_ = outcome.damaged
+            ? QString::fromStdString(
+                  messages::damageBannerMeta(outcome.truncated, model_.damagedNames()))
+            : QString();
         pstName_ = QFileInfo(path).fileName();
-        statusText_ = pstName_ + " · " + QString::fromStdString(messages::indexingPending());
+        statusText_ = pstName_ + " · ";
+        if (outcome.damaged) {
+            /* U-010: the readable ratio, composed shell-side from the payload. */
+            statusText_ += QString::fromStdString(messages::readableRatio(
+                model_.totalFolderCount() - model_.damagedFolderCount(),
+                model_.totalFolderCount()));
+            statusText_ += " · ";
+        }
+        statusText_ += QString::fromStdString(messages::indexingPending());
     } else {
         model_.setFolders(nullptr, 0);  /* tree stays in the empty state (AC-06) */
         bannerKind_ = Error;
         bannerText_ = QString::fromStdString(messages::bannerFor(outcome.code));
+        bannerMeta_ = QString::fromStdString(messages::bannerMetaFor(outcome.code));
         statusText_ = QString::fromStdString(messages::emptyTree());
     }
 
