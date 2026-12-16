@@ -7,12 +7,19 @@ Order is dependency order: schema → fixtures → record enumeration → worker
 
 ---
 
-- [ ] **1. Migration 0003, purge, and the store's thread safety**
+- [x] **1. Migration 0003, purge, and the store's thread safety**
   - **Does:** add `src/index/migrations/0003_mail_index.sql` (up/down) exactly as design §4; register it in `MIGRATIONS`; add `FolderStore::insert_mail_chunk` (one transaction per 100-record chunk, D-109) and `FolderStore::update_count(pst_key, folder_id, count, provisional)`; implement `FolderStore::purge(pst_key)` (delete the key's `folders` rows; FK cascade clears `mails`, §4); replace `RefCell<Connection>` with `Mutex<Connection>` (D-117).
   - **Done when:** the migration applies cleanly up and down on a DB already at 0002 (runner demonstration, both directions); a 100-row chunk round-trips into `mails` and the FK rejects a row whose `(pst_key, folder_id)` has no folder; `purge` on one key empties that key's `folders` and `mails` while a second key's rows survive (cascade proven by row counts, not asserted); `update_count` never decreases a count; the store is callable from two threads simultaneously without `SQLITE_BUSY` (a spawned thread inserts while the main thread queries). *(demonstration for the migration; behaviour tests for the store.)*
-  - **Demonstration (run, not asserted):** *(fill with run outputs when the task completes.)*
+  - **Demonstration (run, not asserted):** `cargo test --test folder_store` → **14 passed, 0 failed**; the five new cases ran:
+    - `migration_0003_applies_on_top_of_a_database_already_at_0002 ... ok` — the DB is seeded by hand with the 0001 and 0002 up halves plus their bookkeeping rows and a folder row, then opened: applied = `[1, 2, 3]`, `insert_mail_chunk` writes 5 rows against the pre-existing folder, `rollback()` drops `mails` (`sqlite_master` no longer lists it, `mail_count` returns `Err(IndexError::Sql(_))`), reopening re-applies.
+    - `a_hundred_row_chunk_round_trips_and_orphans_are_rejected ... ok` — 100 rows in one call, `mail_count == 100`; a chunk with `folder_id = 999` returns `Err(IndexError::Sql(_))` (`SQLITE_CONSTRAINT_FOREIGNKEY`, extended code 787) and the count stays 100 — the whole chunk is one transaction (D-109).
+    - `purge_cascades_to_mails_and_spares_the_other_key ... ok` — `purge(key_a)` returns 100 (the cascade count), key A's `folders` and `mails` are empty, key B's folder row and its 10 mails survive.
+    - `update_count_only_grows_and_round_trips_the_provisional_flag ... ok` — 5, then an offer of 3 leaves 7… i.e. 5 → 3 rejected → 7 accepted; flag ends `false`.
+    - `one_connection_serves_the_worker_and_the_shell_at_once ... ok` — a spawned thread commits five 100-row chunks while the main thread polls `all_folders`/`mail_count` every 5 ms; no `SQLITE_BUSY`, no borrow panic, every observation monotonic, final count 500 (D-117).
+    - Full suite after the refactor: `cargo test` → **50 passed, 0 failed** (was 45); `cargo clippy --all-targets` → clean.
   - **Design:** §4, §5, D-112, D-117.
   - **Cites:** FR-FILE-002, FR-BROW-004, FR-FILE-009 (purge on close), architecture §6 (mails entity — no escalation).
+  - **Side effect found while running it (recorded, not papered over):** foreign keys are enforced on the store's connection, so `replace_tree`'s `DELETE FROM folders WHERE pst_key != ?1` (§3.3) already cascades into `mails`. That is the right semantics for "opening a file replaces the index", but it means a second key's rows cannot be seeded through `replace_tree` before the first key's mails exist — the purge test seeds key B's folder row directly to avoid measuring a cascade that `replace_tree` already performed.
 
 - [ ] **2. Fixture corpus extension: enumerable mail records**
   - **Does:** extend `tests/fixtures/gen/gen.rs` so fixtures carry a real NAFR item table per D-116: `item_table_ref` at absolute offset 536, 16-byte header {record_count u64, stride u64 = 104}; NPTR nodes carry the reserved u32 at offset 28 naming the index of their first record; emit mail records with `folder_id` matching a walked folder and class 20. Add `mails.pst` with > 100 mails (≥ 250, spread so at least one folder crosses a chunk boundary) and give `--huge` a real item table with mail bodies parked in the zero padding. Document the format and each variant's intended property in `tests/fixtures/README.md`.

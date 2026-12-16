@@ -1,13 +1,16 @@
-//! pstcore::index — the folder store (technical-design §3.3, §4; ADR-003).
+//! pstcore::index — the folder and mail index (technical-design §3.3, §4;
+//! ADR-003; FEAT-003 adds migration 0003, chunk inserts, count updates and
+//! purge — design §4).
 //!
 //! `replace_tree` is the *only* write path for folders in FEAT-001; the shell
 //! renders from the payload, not from SQLite (ADR-004), so the store is the
-//! durable index behind that payload.
+//! durable index behind that payload. The FEAT-003 worker writes mails into
+//! this same store from a spawned thread (D-117).
 
 use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256};
-use std::cell::RefCell;
 use std::collections::HashSet;
+use std::sync::Mutex;
 
 /// One folder row as it comes back out of the index (§3.3).
 ///
@@ -23,6 +26,36 @@ pub struct FolderRow {
     pub count_provisional: bool,
     pub damaged: bool,
     pub indexed_at: String,
+}
+
+/// One mail row as it comes back out of the index (§4 migration 0003).
+///
+/// The body never leaves the file: only `body_offset`/`body_length` are
+/// stored, so the index stays within the NFR-PERF-003 memory bound (AC-07).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MailRow {
+    pub id: i64,
+    pub folder_id: u64,
+    pub subject: String,
+    pub sender: Option<String>,
+    pub sent_at: Option<String>,
+    pub is_read: bool,
+    pub attachment_count: u32,
+    pub body_offset: u64,
+    pub body_length: u64,
+}
+
+/// A mail row on its way in — the id is SQLite's to assign.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewMailRow {
+    pub folder_id: u64,
+    pub subject: String,
+    pub sender: Option<String>,
+    pub sent_at: Option<String>,
+    pub is_read: bool,
+    pub attachment_count: u32,
+    pub body_offset: u64,
+    pub body_length: u64,
 }
 
 /// Store errors are values (§2). SQL failures wrap through to their cause.
@@ -93,6 +126,10 @@ const MIGRATIONS: &[Migration] = &[
         number: 2,
         sql: include_str!("migrations/0002_folder_damage.sql"),
     },
+    Migration {
+        number: 3,
+        sql: include_str!("migrations/0003_mail_index.sql"),
+    },
 ];
 
 const DOWN_MARKER: &str = "-- down";
@@ -107,12 +144,15 @@ fn up_and_down(sql: &str) -> (&str, &str) {
 /// The store owns the connection; opening it applies every pending migration
 /// (§4: "applied at first DB open", `PRAGMA foreign_keys = ON`).
 ///
-/// §3.3 fixes the write signature as `replace_tree(&self, …)`, so the
-/// connection is held behind a `RefCell`: transactions need mutable access
-/// without changing the contract's `&self`. The store is used single-threaded
-/// (one shell call at a time), so interior mutability is safe here.
+/// §3.3 fixes the write signatures as `…(&self, …)`, so the connection is
+/// held behind a `Mutex`: transactions need mutable access without changing
+/// the contract's `&self`. D-117: from FEAT-003 on the worker thread and the
+/// shell-side snapshot share one store, and rusqlite's default busy timeout
+/// is 0 — a `RefCell` here would either panic on overlapping borrows or, with
+/// a second connection, hit `SQLITE_BUSY`. The `Mutex` serializes access on
+/// the single connection instead.
 pub struct FolderStore {
-    conn: RefCell<Connection>,
+    conn: Mutex<Connection>,
 }
 
 impl FolderStore {
@@ -120,15 +160,19 @@ impl FolderStore {
         let conn = Connection::open(path)?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         let store = FolderStore {
-            conn: RefCell::new(conn),
+            conn: Mutex::new(conn),
         };
         store.apply_migrations()?;
         Ok(store)
     }
 
+    /// Serializes every store call onto the one connection (D-117).
+    fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     fn apply_migrations(&self) -> Result<(), IndexError> {
-        self.conn
-            .borrow()
+        self.conn()
             .execute(
                 "CREATE TABLE IF NOT EXISTS schema_migrations (
                     number     INTEGER PRIMARY KEY,
@@ -139,7 +183,7 @@ impl FolderStore {
 
         let mut applied: HashSet<u32> = HashSet::new();
         {
-            let conn = self.conn.borrow();
+            let conn = self.conn();
             let mut stmt = conn.prepare("SELECT number FROM schema_migrations")?;
             let mut rows = stmt.query([])?;
             while let Some(row) = rows.next()? {
@@ -152,7 +196,7 @@ impl FolderStore {
                 continue;
             }
             let (up, _) = up_and_down(m.sql);
-            let mut conn = self.conn.borrow_mut();
+            let mut conn = self.conn();
             let tx = conn.transaction()?;
             tx.execute_batch(up).map_err(|e| IndexError::Migration {
                 number: m.number,
@@ -175,7 +219,7 @@ impl FolderStore {
             if down.trim().is_empty() {
                 continue;
             }
-            let mut conn = self.conn.borrow_mut();
+            let mut conn = self.conn();
             let tx = conn.transaction()?;
             tx.execute_batch(down).map_err(|e| IndexError::Migration {
                 number: m.number,
@@ -185,8 +229,7 @@ impl FolderStore {
             tx.commit()?;
         }
         // Nothing left: the database is fresh again.
-        self.conn
-            .borrow()
+        self.conn()
             .execute("DROP TABLE IF EXISTS schema_migrations", [])?;
         Ok(())
     }
@@ -216,7 +259,7 @@ impl FolderStore {
             });
         }
 
-        let mut conn = self.conn.borrow_mut();
+        let mut conn = self.conn();
         let tx = conn.transaction()?;
         // "Replace" has to clear this key's own rows too: §5.3 makes
         // openPst call replace_tree on every successful open, and AC-04 opens
@@ -249,7 +292,7 @@ impl FolderStore {
     /// All folders for one `pst_key`, in payload order (rowid follows the
     /// breadth-first insert order, so parents precede children).
     pub fn all_folders(&self, pst_key: &str) -> Result<Vec<FolderRow>, IndexError> {
-        let conn = self.conn.borrow();
+        let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT id, parent_id, name, depth, mail_count, count_provisional, damaged, indexed_at
              FROM folders WHERE pst_key = ?1
@@ -274,9 +317,81 @@ impl FolderStore {
     /// and by the status line.
     pub fn folder_count(&self) -> Result<u32, IndexError> {
         let n: u32 = self
-            .conn
-            .borrow()
+            .conn()
             .query_row("SELECT COUNT(*) FROM folders", [], |row| row.get(0))?;
+        Ok(n)
+    }
+
+    /// Inserts one 100-record chunk in a single transaction (D-109: the
+    /// worker commits per chunk, never per record, and never mid-record).
+    /// Returns the number of rows written. A row whose `(pst_key, folder_id)`
+    /// has no folder row is rejected by the migration-0003 foreign key.
+    pub fn insert_mail_chunk(&self, pst_key: &str, chunk: &[NewMailRow]) -> Result<u32, IndexError> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        for m in chunk {
+            tx.execute(
+                "INSERT INTO mails (pst_key, folder_id, subject, sender, sent_at, is_read, attachment_count, body_offset, body_length)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    pst_key,
+                    m.folder_id as i64,
+                    &m.subject,
+                    m.sender,
+                    m.sent_at,
+                    i64::from(m.is_read),
+                    m.attachment_count as i64,
+                    m.body_offset as i64,
+                    m.body_length as i64,
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(chunk.len() as u32)
+    }
+
+    /// Bumps a folder's `mail_count` to `count` — but never down (FR-BROW-004:
+    /// counts only grow while indexing; a re-walk of the same folder must not
+    /// undo what the user already saw).
+    pub fn update_count(
+        &self,
+        pst_key: &str,
+        folder_id: u64,
+        count: u32,
+        provisional: bool,
+    ) -> Result<(), IndexError> {
+        self.conn().execute(
+            "UPDATE folders
+             SET mail_count = MAX(mail_count, ?2), count_provisional = ?3
+             WHERE pst_key = ?1 AND id = ?4",
+            params![pst_key, count as i64, i64::from(provisional), folder_id as i64],
+        )?;
+        Ok(())
+    }
+
+    /// Removes everything a handle's file owns: the key's folder rows, and —
+    /// through the 0003 foreign key's `ON DELETE CASCADE` — its mail rows
+    /// (D-113: purge only on close or replace, never mid-index). Returns the
+    /// number of mail rows the cascade cleared.
+    pub fn purge(&self, pst_key: &str) -> Result<u32, IndexError> {
+        let conn = self.conn();
+        let mails: u32 = conn.query_row(
+            "SELECT COUNT(*) FROM mails WHERE pst_key = ?1",
+            params![pst_key],
+            |row| row.get(0),
+        )?;
+        conn.execute("DELETE FROM folders WHERE pst_key = ?1", params![pst_key])?;
+        Ok(mails)
+    }
+
+    /// Number of indexed mails for one key — the worker's progress counter
+    /// mirror and the purge-cascade witness.
+    pub fn mail_count(&self, pst_key: &str) -> Result<u32, IndexError> {
+        let n: u32 = self.conn().query_row(
+            "SELECT COUNT(*) FROM mails WHERE pst_key = ?1",
+            params![pst_key],
+            |row| row.get(0),
+        )?;
         Ok(n)
     }
 }

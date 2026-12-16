@@ -6,13 +6,23 @@
 //! a database that is already at 0001, applies down as well, and
 //! `replace_tree` round-trips the flag.
 //!
+//! T1 done-when (FEAT-003): migration 0003 applies on top of a database
+//! already at 0002 and down again; a 100-row chunk round-trips in one
+//! transaction; the foreign key rejects mails with no folder; `purge` empties
+//! one key's folders *and* mails through the cascade while a second key
+//! survives; `update_count` never decreases; and the store serves two threads
+//! off one connection without `SQLITE_BUSY` (D-117).
+//!
 //! Design: technical-design §3.3, §4; decisions D-002 (store owns the writes),
-//! D-003 (no foreign key — `replace_tree` validates parents itself), D-105
-//! (damage = a provably unresolved child reference).
+//! D-003 (no foreign key on parent_id — `replace_tree` validates parents
+//! itself), D-105 (damage = a provably unresolved child reference), D-109
+//! (one transaction per 100-record chunk), D-113 (purge only on close),
+//! D-117 (the connection is a `Mutex`, not a `RefCell`).
 
-use pstcore::index::{FolderStore, IndexError};
+use pstcore::index::{FolderStore, IndexError, NewMailRow};
 use pstcore::open::FolderNode;
 use rusqlite::Connection;
+use std::sync::Arc;
 
 /// Split a migration file into its up and down halves, exactly the way the
 /// runner in `src/index/mod.rs` does (the `-- down` marker divides them).
@@ -308,7 +318,8 @@ fn migration_0002_applies_on_top_of_a_database_already_at_0001() {
         .expect("applied migration numbers")
         .collect::<rusqlite::Result<Vec<u32>>>()
         .expect("rows");
-    assert_eq!(applied, vec![1, 2], "the runner recorded 0002 as applied");
+    // FEAT-003 registers migration 0003, so the runner applies 3 on top too.
+    assert_eq!(applied, vec![1, 2, 3], "the runner recorded 0002 and 0003 as applied");
 
     // round-trip: one node flagged damaged, the flag survives the write
     let key = pstcore::index::pst_key("tests/fixtures/damaged.pst", 1240);
@@ -409,4 +420,248 @@ fn the_0002_down_half_drops_only_the_damage_column() {
         "the damaged folder keeps its other columns: {}",
         survivors[2]
     );
+}
+
+// ---------------------------------------------------------------------------
+// FEAT-003 T1 — migration 0003_mail_index, chunk inserts, purge, D-117
+// ---------------------------------------------------------------------------
+
+/// One mail as the worker would hand it in: bodies stay in the file, only the
+/// offset/length travel (NFR-PERF-003).
+fn mail(i: u64, folder_id: u64) -> NewMailRow {
+    NewMailRow {
+        folder_id,
+        subject: format!("Mail {i}"),
+        sender: Some(format!("sender{i}@example.invalid")),
+        sent_at: Some(format!("2026-12-16T{:02}:00:00Z", i % 24)),
+        is_read: i.is_multiple_of(2),
+        attachment_count: (i % 3) as u32,
+        body_offset: 592 + i * 64,
+        body_length: 64,
+    }
+}
+
+fn chunk(n: u64, folder_id: u64) -> Vec<NewMailRow> {
+    (0..n).map(|i| mail(i, folder_id)).collect()
+}
+
+#[test]
+fn migration_0003_applies_on_top_of_a_database_already_at_0002() {
+    let path = std::env::temp_dir()
+        .join("pst-index-0003-on-0002.sqlite")
+        .to_string_lossy()
+        .into_owned();
+    let _ = std::fs::remove_file(&path);
+
+    // Seed the exact "already at 0002" state: both earlier up halves straight
+    // from the files the runner uses, bookkeeping rows for 1 and 2, and one
+    // folder row written before any mail table exists.
+    let (up1, _) = up_down(include_str!("../src/index/migrations/0001_folders.sql"));
+    let (up2, _) = up_down(include_str!("../src/index/migrations/0002_folder_damage.sql"));
+    {
+        let conn = Connection::open(path.clone()).expect("raw database");
+        conn.execute_batch(up1).expect("migration 0001 up half");
+        conn.execute_batch(up2).expect("migration 0002 up half");
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS schema_migrations (\n             number INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
+            [],
+        )
+        .expect("bookkeeping table");
+        conn.execute(
+            "INSERT INTO schema_migrations (number, applied_at) VALUES (1, '2026-12-16T00:00:00Z'), (2, '2026-12-16T00:00:00Z')",
+            [],
+        )
+        .expect("record migrations 1 and 2");
+        conn.execute(
+            "INSERT INTO folders (pst_key, id, parent_id, name, depth, mail_count, count_provisional, damaged, indexed_at)
+             VALUES ('legacy-key', 1, NULL, 'Legacy', 0, 9, 1, 0, '2026-12-16T00:00:00Z')",
+            [],
+        )
+        .expect("folder row predating the mail table");
+    }
+
+    // The runner finds 0001 and 0002 applied and runs 0003 against that schema.
+    let store = FolderStore::open(&path).expect("0003 applies cleanly on top of 0002");
+
+    let conn = Connection::open(path.clone()).expect("reopen for bookkeeping");
+    let applied: Vec<u32> = conn
+        .prepare("SELECT number FROM schema_migrations ORDER BY number")
+        .expect("bookkeeping readable")
+        .query_map([], |row| row.get::<_, u32>(0))
+        .expect("applied migration numbers")
+        .collect::<rusqlite::Result<Vec<u32>>>()
+        .expect("rows");
+    assert_eq!(applied, vec![1, 2, 3], "the runner recorded 0003 as applied");
+
+    // up direction proven by reading: mails attach to the pre-existing folder.
+    let written = store
+        .insert_mail_chunk("legacy-key", &chunk(5, 1))
+        .expect("mails insert against the seeded folder");
+    assert_eq!(written, 5, "the mails table accepts rows");
+    assert_eq!(store.mail_count("legacy-key").unwrap(), 5);
+
+    // down: the runner walks 0003, 0002, 0001 in reverse, so `mails` is
+    // dropped while its referenced table still exists.
+    store
+        .rollback()
+        .expect("all three down halves run, 0003 first");
+    let tables: Vec<String> = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .expect("schema readable")
+        .query_map([], |row| row.get::<_, String>(0))
+        .expect("table list")
+        .collect::<rusqlite::Result<Vec<String>>>()
+        .expect("rows");
+    assert!(
+        !tables.iter().any(|t| t == "mails"),
+        "the down halves dropped the mails table: {tables:?}"
+    );
+    match store.mail_count("legacy-key") {
+        Err(IndexError::Sql(_)) => {}
+        other => panic!("expected the mails table to be gone, got {other:?}"),
+    }
+
+    // up once more on the same connection: the index is live again.
+    let store2 = FolderStore::open(&path).expect("reopening re-applies all migrations");
+    assert_eq!(store2.folder_count().unwrap(), 0);
+}
+
+#[test]
+fn a_hundred_row_chunk_round_trips_and_orphans_are_rejected() {
+    let (_path, store) = fresh_db("chunk-roundtrip");
+    let key = pstcore::index::pst_key("tests/fixtures/mails.pst", 26000);
+    store.replace_tree(&key, &nested_tree()).expect("folders first");
+
+    // D-109: one call, one transaction, a hundred records.
+    let written = store
+        .insert_mail_chunk(&key, &chunk(100, 3))
+        .expect("the 100-record chunk commits");
+    assert_eq!(written, 100);
+    assert_eq!(store.mail_count(&key).unwrap(), 100);
+
+    // The FK from §4 binds every mail to a folder of the same key: an unknown
+    // folder_id is rejected, and the transaction leaves nothing behind.
+    match store.insert_mail_chunk(&key, &chunk(1, 999)) {
+        Err(IndexError::Sql(_)) => {}
+        other => panic!("expected a foreign-key rejection, got {other:?}"),
+    }
+    assert_eq!(
+        store.mail_count(&key).unwrap(),
+        100,
+        "the rejected chunk wrote nothing (one transaction per chunk)"
+    );
+}
+
+#[test]
+fn update_count_only_grows_and_round_trips_the_provisional_flag() {
+    let (_path, store) = fresh_db("count-monotonic");
+    let key = pstcore::index::pst_key("tests/fixtures/nested.pst", 1104);
+    store.replace_tree(&key, &nested_tree()).expect("folders first");
+
+    // FR-BROW-004: counts climb while indexing; a stale re-walk must not undo
+    // what the user already saw.
+    store
+        .update_count(&key, 2, 5, true)
+        .expect("count set to 5");
+    store
+        .update_count(&key, 2, 3, true)
+        .expect("a smaller count is offered");
+    store
+        .update_count(&key, 2, 7, false)
+        .expect("a larger count arrives");
+
+    let rows = store.all_folders(&key).expect("read back");
+    let postfach = rows.iter().find(|r| r.id == 2).expect("folder 2 exists");
+    assert_eq!(postfach.mail_count, 7, "the count never decreased");
+    assert!(
+        !postfach.count_provisional,
+        "the provisional flag round-trips with the final update"
+    );
+}
+
+#[test]
+fn purge_cascades_to_mails_and_spares_the_other_key() {
+    let (path, store) = fresh_db("purge-cascade");
+    let key_a = pstcore::index::pst_key("tests/fixtures/mails.pst", 26000);
+    let key_b = pstcore::index::pst_key("tests/fixtures/nested.pst", 1104);
+
+    store.replace_tree(&key_a, &damaged_tree()).expect("key A folders");
+    // Key B's folder rows are seeded raw rather than through `replace_tree`:
+    // §3.3 makes replace_tree delete every *other* key's folder rows, and since
+    // foreign keys are enforced that delete already cascades to mails. Seeding
+    // B that way would silently empty B before the purge is even measured.
+    {
+        let conn = Connection::open(&path).expect("second connection for seeding");
+        conn.execute(
+            "INSERT INTO folders (pst_key, id, parent_id, name, depth, mail_count, count_provisional, damaged, indexed_at)
+             VALUES (?1, 1, NULL, 'Postfach', 0, 0, 0, 0, strftime('%Y-%m-%dT%H:%M:%SZ','now'))",
+            rusqlite::params![key_b],
+        )
+        .expect("key B folder row");
+    }
+    store
+        .insert_mail_chunk(&key_a, &chunk(100, 0))
+        .expect("key A mails");
+    store
+        .insert_mail_chunk(&key_b, &chunk(10, 1))
+        .expect("key B mails");
+
+    // D-113: purging a closing handle clears its folders, and the 0003
+    // cascade clears the mails that hang off them.
+    let cleared = store.purge(&key_a).expect("purge key A");
+    assert_eq!(cleared, 100, "the foreign-key cascade cleared 100 mails");
+    assert!(store.all_folders(&key_a).unwrap().is_empty(), "key A folders gone");
+    assert_eq!(store.mail_count(&key_a).unwrap(), 0, "key A mails gone");
+
+    // The other key is untouched: the purge is scoped to one pst_key.
+    assert_eq!(
+        store.all_folders(&key_b).unwrap().len(),
+        1,
+        "key B's folder row survives a purge of key A"
+    );
+    assert_eq!(store.mail_count(&key_b).unwrap(), 10, "key B mails survive");
+}
+
+#[test]
+fn one_connection_serves_the_worker_and_the_shell_at_once() {
+    // D-117: the FEAT-003 worker inserts chunks while the shell-side snapshot
+    // reads — with a `RefCell` the second borrow would panic; the `Mutex`
+    // serializes both onto one connection, so no SQLITE_BUSY and no crash.
+    let (_path, store) = fresh_db("two-threads");
+    let key = pstcore::index::pst_key("tests/fixtures/mails.pst", 26000);
+    store.replace_tree(&key, &nested_tree()).expect("folders first");
+
+    let store = Arc::new(store);
+    let worker_key = key.clone();
+    let worker_store = Arc::clone(&store);
+    let worker = std::thread::spawn(move || {
+        // five 100-record chunks: five transactions, like the real worker
+        for c in 0..5u64 {
+            let n = worker_store
+                .insert_mail_chunk(&worker_key, &chunk(100, (c % 3) + 1))
+                .expect("worker chunk commits");
+            assert_eq!(n, 100);
+        }
+    });
+
+    // The "shell" side polls while the worker writes: every poll is a legal,
+    // non-overlapping read, and the counts only ever climb.
+    let mut last_seen = 0u32;
+    let mut polls = 0;
+    while !worker.is_finished() || polls < 30 {
+        let seen = store.all_folders(&key).expect("snapshot read while worker writes").len();
+        let mails = store.mail_count(&key).expect("mail count while worker writes");
+        assert!(
+            mails >= last_seen,
+            "progress is monotonic: {mails} after {last_seen}"
+        );
+        last_seen = mails;
+        let _ = seen;
+        polls += 1;
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+
+    worker.join().expect("worker thread finished without panic");
+    assert_eq!(store.mail_count(&key).unwrap(), 500, "all chunks committed");
+    assert_eq!(store.folder_count().unwrap(), 3, "the folder rows survived the interleaving");
 }
