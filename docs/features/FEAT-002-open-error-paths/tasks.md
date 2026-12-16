@@ -15,11 +15,18 @@ Order is dependency order: schema → fixtures → domain → contract → shell
   - **Design:** §4, §3.1.
   - **Cites:** FR-FILE-005, architecture §6 (folders entity unchanged — no escalation).
 
-- [ ] **2. Fixture corpus extension**
+- [x] **2. Fixture corpus extension**
   - **Does:** extend `tests/fixtures/gen/gen.rs`: emit the recognized Unicode-PST GUID at header bytes 8..24 (so existing fixtures stay clean under the new heuristic); derive `encrypted.pst` (valid magic + version 0x13, foreign GUID) and `damaged.pst` (root resolves, one child NPTR record cut by EOF) from the nested base by byte surgery; regenerate every fixture; document each variant's intended property in `tests/fixtures/README.md`.
   - **Done when:** regeneration is byte-deterministic (existing smoke test still passes on the new generator); `clean.pst`, `nested.pst`, `no-folders.pst` still open `PST_OK` in the current code (proving the GUID emission does not break FEAT-001); every new fixture's property is recorded in the README. *(demonstration — no ceremony test asserting mere existence beyond the regeneration check.)*
   - **Design:** §5, §2 (zero-filled-header divergence), §3.1 stage 3.
   - **Cites:** FR-FILE-004, FR-FILE-005, NFR-MNT-001.
+  - **Demonstration (run, not asserted):**
+    - *Determinism:* the generator was run twice into separate directories (`/tmp/gen-a`, `/tmp/gen-b`) and `diff -r` reported no difference; the committed corpus then matched a fresh generation byte-for-byte via `gen_fixtures_smoke::regeneration_is_byte_identical` (2 passed, 0 failed — the other test is the structural guard below).
+    - *GUID emission (§2 divergence closed):* every clean fixture now carries `B8 06` at bytes 8..24, with one pad byte at offset 7 so the 16-byte GUID lands exactly at the documented offset (the u32 version field ends at byte 7). `encrypted.pst` is the nested base with `D0 41 03 2A …` written over those same bytes — magic and version 0x13 untouched.
+    - *Sizes after regeneration:* clean 848, nested 1104, truncated 848, garbage.bin 4096, no-folders 592, encrypted 1104, damaged 1000. (`huge.pst` only appears with `--huge`; absent from the corpus check.)
+    - *FEAT-001 unaffected:* after regeneration `header_check` (12 passed) still opens `clean.pst` and `nested.pst` as `PST_OK`, and `structure_walk` (7 passed) still walks `nested.pst` to the expected tree and `no-folders.pst` to a root-only tree. `folder_store` 9 passed, `index_seam` 1, `open_read_only` 1, `abi_layout` 3 — full suite green; `cargo clippy --all-targets` emitted no warnings.
+    - *`damaged.pst` surgery:* the cut is at 1000, chosen from the layout arithmetic rather than guessed — folder blocks start at 592 with stride 128, so Sent's NPTR is 976..1008 (not 1008, which is its child-list offset). At 1000 exactly one record is clipped: Postfach's child list at 624 still names Inbox (720, whole block) and Sent (976), Archive's NPTR (848..880) and child list (880..928) are intact, and Sent's NPTR reads 24 of 32 bytes with its `btree_ref` (1008) past EOF. The smoke test pins these facts (`u64_at(976) == 4`, `u64_at(984) == 1008`, `len == 1000`), so T5 has a fixture whose partial tree and single unresolved child reference are provable, not assumed.
+  - **Design-consistent detail (not an escalation):** README gained the two new rows and the layout section now documents the header GUID; `tests/folder_store.rs` (T1) passes the synthetic size `1240` to `pst_key("tests/fixtures/damaged.pst", …)` for a hand-built key. `pst_key` only hashes path + size and never reads the file, so the stale size is cosmetic and no assertion about the fixture is weakened — recorded here so the T5/T9 pass can reconcile it.
 
 - [ ] **3. Encrypted detection in the header check**
   - **Does:** in `src/open/header.rs`, after the version check, verify bytes 8..24 against the recognized GUID prefixes (§3.1); unknown identity with intact magic → `PstError::Encrypted`.

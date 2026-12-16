@@ -1,16 +1,24 @@
 //! T1 done-when: the fixture corpus regenerates byte-identically, and the
 //! committed fixtures carry the structural properties the parser will rely on.
+//! FEAT-002 T2 extends the coverage to the two new error-path variants.
 
 use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-const FIXTURES: &str = "clean.pst nested.pst truncated.pst garbage.bin no-folders.pst";
+const FIXTURES: &str =
+    "clean.pst nested.pst truncated.pst garbage.bin no-folders.pst encrypted.pst damaged.pst";
 
 fn u64_at(bytes: &[u8], off: usize) -> u64 {
     let mut b = [0u8; 8];
     b.copy_from_slice(&bytes[off..off + 8]);
     u64::from_le_bytes(b)
+}
+
+fn u32_at(bytes: &[u8], off: usize) -> u32 {
+    let mut b = [0u8; 4];
+    b.copy_from_slice(&bytes[off..off + 4]);
+    u32::from_le_bytes(b)
 }
 
 fn generate(out: &Path) {
@@ -68,4 +76,48 @@ fn committed_fixtures_have_their_documented_structure() {
     // truncation cuts exactly after Inbox's name record: 848 bytes, and
     // Archive's NPTR (offset 848) is beyond EOF
     assert_eq!(truncated.len(), 848, "truncated.pst size");
+
+    // FEAT-002 T2: every PST fixture now carries the recognized Unicode-PST
+    // GUID at bytes 8..24, so the encrypted heuristic (§3.1 stage 3) has no
+    // clean file to false-positive on.
+    let encrypted = fs::read(base.join("encrypted.pst")).expect("encrypted.pst");
+    let damaged = fs::read(base.join("damaged.pst")).expect("damaged.pst");
+    for name in ["clean.pst", "nested.pst", "truncated.pst", "no-folders.pst"] {
+        let head = fs::read(base.join(name)).expect(name);
+        assert_eq!(
+            &head[8..10],
+            &[0xB8, 0x06],
+            "{name} carries the recognized GUID prefix"
+        );
+    }
+
+    // encrypted.pst: magic and version intact, identity foreign
+    assert_eq!(&encrypted[..3], b"PST", "encrypted.pst keeps a valid signature");
+    assert_eq!(
+        u32_at(&encrypted, 3),
+        0x0000_0013,
+        "encrypted.pst reports the supported version"
+    );
+    assert_ne!(&encrypted[8..10], &[0xB8, 0x06], "encrypted.pst GUID is foreign");
+
+    // damaged.pst: the root container resolves, Postfach, Inbox and Archive read
+    // whole, and exactly one child reference — Sent's NPTR at 976 — is cut by
+    // EOF, so the walk loses one folder and can flag its parent
+    assert_eq!(damaged.len(), 1000, "damaged.pst size");
+    assert_eq!(u64_at(&damaged, 512 + 16), 544, "damaged.pst root_btree_ref");
+    assert_eq!(u64_at(&damaged, 544 + 24), 592, "damaged.pst root child0 (Postfach)");
+    assert_eq!(u64_at(&damaged, 624 + 24), 720, "Postfach lists Inbox (whole block)");
+    assert_eq!(u64_at(&damaged, 624 + 32), 976, "Postfach still lists Sent (cut record)");
+    assert_eq!(u64_at(&damaged, 848), 3, "Archive's NPTR (848..880) is fully inside");
+    assert_eq!(u64_at(&damaged, 848 + 8), 880, "Archive's child list is fully inside");
+    assert!(
+        damaged.len() < 976 + 32,
+        "Sent's NPTR at 976 is cut by EOF -> exactly one short read"
+    );
+    assert!(
+        damaged.len() >= 976,
+        "the cut lands inside Sent's NPTR, not before it"
+    );
+    assert_eq!(u64_at(&damaged, 976), 4, "Sent's surviving NPTR id");
+    assert_eq!(u64_at(&damaged, 976 + 8), 1008, "Sent's btree_ref lies past EOF");
 }
