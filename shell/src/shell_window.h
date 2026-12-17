@@ -9,8 +9,11 @@
 #define PST_SHELL_SHELL_WINDOW_H
 
 #include <QAction>
+#include <QImage>
 #include <QLabel>
 #include <QMainWindow>
+#include <QProgressBar>
+#include <QPushButton>
 #include <QSplitter>
 #include <QToolBar>
 #include <QTreeView>
@@ -30,6 +33,23 @@ public:
     int treeRowCount() const { return controller_.model().rowCount(); }
     bool treeVisible() const { return treeView_->isVisible(); }
     QString statusText() const { return statusLabel_->text(); }
+    QString statusName() const { return statusLabel_->objectName(); }
+    QString placeholderText() const { return placeholderLabel_->text(); }
+
+    /* Index strip (ui-design §3.4, U-012..U-014). */
+    bool stripVisible() const { return indexStrip_->isVisible(); }
+    bool progressVisible() const { return indexProgress_->isVisible(); }
+    bool cancelVisible() const { return indexCancel_->isVisible(); }
+    int progressValue() const { return indexProgress_->value(); }
+    int progressMaximum() const { return indexProgress_->maximum(); }
+    bool progressIndeterminate() const { return indexProgress_->maximum() == 0; }
+    QString progressLabel() const { return indexText_->text(); }
+    int cancelHitHeight() const { return indexCancel_->height(); }
+    int progressHeight() const { return indexProgress_->height(); }
+
+    /* U-014: the rendered "Abbrechen" button, so the done-when can measure the
+     * painted box instead of trusting the geometry (44 px hit, 40 px visual). */
+    QImage cancelRender() const { return indexCancel_->grab().toImage(); }
 
     /* Region geometry (ui-design SCR-DESK-003) for the T7 width checks. */
     int treePaneWidth() const { return treePane_->width(); }
@@ -59,6 +79,10 @@ private:
     QLabel* placeholderLabel_;
     QTreeView* treeView_;
     QLabel* statusLabel_;
+    QWidget* indexStrip_;
+    QProgressBar* indexProgress_;
+    QLabel* indexText_;
+    QPushButton* indexCancel_;
 };
 
 #endif /* PST_SHELL_SHELL_WINDOW_H */

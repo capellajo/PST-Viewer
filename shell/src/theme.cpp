@@ -100,6 +100,9 @@ QString buildQss(const Tokens& tokens, ThemeRole role) {
     const QString dangerSoft = tokens.color("danger-soft", role);
     const QString warning = tokens.color("warning", role);
     const QString warningSoft = tokens.color("warning-soft", role);
+    const QString info = tokens.color("info", role);
+    const QString infoSoft = tokens.color("info-soft", role);
+    const QString success = tokens.color("success", role);
 
     const QString body = px(tokens.dimension("size.text", "body"));
     const QString meta = px(tokens.dimension("size.text", "meta"));
@@ -110,6 +113,13 @@ QString buildQss(const Tokens& tokens, ThemeRole role) {
     const QString radiusSm = px(tokens.dimension("radius", "sm"));
     const QString radiusMd = px(tokens.dimension("radius", "md"));
     const QString uiFont = tokens.fontFamily("ui");
+
+    /* U-014: „Abbrechen" is 40 px visual inside a 44 px hit area. The inset is
+     * not invented — it is (size.control.targetMin - size.control.height) / 2,
+     * so the painted box shrinks by exactly the difference between the two
+     * size.control tokens. */
+    const int inset = (tokens.dimension("size.control", "targetMin")
+                       - tokens.dimension("size.control", "height")) / 2;
 
     /* design.md §3: pane edges are 1 px --color-border component outlines;
      * banner outlines per ui-design §5.3. QSS cannot express the 2 px focus
@@ -159,6 +169,36 @@ QString buildQss(const Tokens& tokens, ThemeRole role) {
     qss += QStringLiteral("#banner-meta-warning { background: ") + warningSoft +
            QStringLiteral("; color: ") + muted +
            QStringLiteral("; font-size: ") + meta + QStringLiteral("; }\n");
+
+    /* Index strip (ui-design §SCR-DESK-003, U-012–U-014): the §4 banner
+     * pattern used as a non-dismissible state line — the §4 banner tint is
+     * FEAT-003's info pair, since a running index is neither an error nor a
+     * warning. The bar's 8 px height is applied in C++ because Qt ignores a
+     * QSS height on QProgressBar (measured 19 px for an 8 px rule); its track
+     * and chunk colours are here. */
+    qss += QStringLiteral("#index-strip { background: ") + infoSoft +
+           QStringLiteral("; color: ") + info +
+           QStringLiteral("; border: ") + hair + QStringLiteral(" solid ") + border +
+           QStringLiteral("; border-radius: ") + radiusSm + QStringLiteral("; }\n");
+    qss += QStringLiteral("#index-progress { background: ") + infoSoft +
+           QStringLiteral("; border: 0px; }\n");
+    qss += QStringLiteral("#index-progress::chunk { background: ") + info +
+           QStringLiteral("; }\n");
+    qss += QStringLiteral("#index-progress-text { color: ") + muted +
+           QStringLiteral("; font-size: ") + meta + QStringLiteral("; }\n");
+    /* U-014: the button's geometry is 44 px (set in C++ from
+     * size.control.targetMin); the border of (targetMin - height) / 2 in the
+     * strip's own tint insets the painted box to size.control.height. */
+    qss += QStringLiteral("#index-cancel { background: ") + surface +
+           QStringLiteral("; color: ") + info +
+           QStringLiteral("; border: ") + px(inset) + QStringLiteral(" solid ") + infoSoft +
+           QStringLiteral("; border-radius: ") + radiusMd + QStringLiteral("; }\n");
+
+    /* §4, line 2: the terminal index row is the status bar's, tinted by its
+     * kind — success for a finished index, warning for an aborted or failed
+     * one. The rule wins over QStatusBar QLabel's muted colour. */
+    qss += QStringLiteral("#status-success { color: ") + success + QStringLiteral("; }\n");
+    qss += QStringLiteral("#status-warning { color: ") + warning + QStringLiteral("; }\n");
     return qss;
 }
 

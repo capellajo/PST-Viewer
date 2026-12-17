@@ -11,6 +11,7 @@
 #ifndef PST_SHELL_MESSAGES_H
 #define PST_SHELL_MESSAGES_H
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -93,6 +94,36 @@ inline const std::string& opening() {
 
 inline const std::string& indexingPending() {
     static const std::string s = "Indexierung: noch nicht gestartet";
+    return s;
+}
+
+/* §3.4 index rows (FEAT-003), verbatim. progressText is the running strip's
+ * line; U-012: an estimate of 0 has no ratio, so the bar is indeterminate and
+ * the line loses its numbers. */
+inline std::string progressText(uint32_t indexed, uint32_t estimate) {
+    if (estimate == 0) return "Indexierung läuft";
+    return "Indexierung: " + std::to_string(indexed) + " von " +
+           std::to_string(estimate) + " Mails";
+}
+
+inline const std::string& indexingDone() {
+    static const std::string s = "Indexierung abgeschlossen";
+    return s;
+}
+
+inline const std::string& indexingAborted() {
+    static const std::string s = "Indexierung abgebrochen — Teilindex verfügbar";
+    return s;
+}
+
+inline const std::string& indexingFailed() {
+    static const std::string s = "Indexierung fehlgeschlagen";
+    return s;
+}
+
+/* The abort control's label, verbatim (ui-design §5, U-014). */
+inline const std::string& cancelIndexingLabel() {
+    static const std::string s = "Abbrechen";
     return s;
 }
 

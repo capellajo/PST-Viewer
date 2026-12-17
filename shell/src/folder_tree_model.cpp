@@ -10,8 +10,8 @@ void FolderTreeModel::setFolders(const pst_folder* folders, uint32_t count) {
 
     if (folders && count > 0) {
         nodes_.reserve(count);
-        std::unordered_map<uint64_t, int> byId;
-        byId.reserve(count);
+        byId_.clear();
+        byId_.reserve(count);
         for (uint32_t i = 0; i < count; ++i) {
             Node node;
             node.name = folders[i].name ? QString::fromUtf8(folders[i].name) : QString();
@@ -23,13 +23,13 @@ void FolderTreeModel::setFolders(const pst_folder* folders, uint32_t count) {
                 damagedNames_.emplace_back(folders[i].name ? folders[i].name : "");
             }
             nodes_.push_back(node);
-            byId[folders[i].id] = static_cast<int>(i);
+            byId_[folders[i].id] = static_cast<int>(i);
         }
         // Payload is parent-first BFS (§4), so every parent is already known.
         for (uint32_t i = 0; i < count; ++i) {
             uint64_t pid = folders[i].parent_id;
-            auto it = pid == 0 ? byId.end() : byId.find(pid);
-            if (it == byId.end()) {
+            auto it = pid == 0 ? byId_.end() : byId_.find(pid);
+            if (it == byId_.end()) {
                 roots_.push_back(static_cast<int>(i));  /* child of the root container */
             } else {
                 nodes_[i].parentIdx = it->second;
@@ -39,6 +39,51 @@ void FolderTreeModel::setFolders(const pst_folder* folders, uint32_t count) {
     }
 
     endResetModel();
+}
+
+/* Snapshot patch (D-115): no beginResetModel — the tree stays open and only
+ * the affected rows repaint. Count/provisional are the worker's per-chunk
+ * truth (AC-02); damage flags come from the same store row. */
+void FolderTreeModel::applySnapshot(const pst_folder* folders, uint32_t count) {
+    if (!folders || count == 0) {
+        return;
+    }
+    for (uint32_t i = 0; i < count; ++i) {
+        auto it = byId_.find(folders[i].id);
+        if (it == byId_.end()) {
+            continue;  /* snapshot row for a folder the tree never received */
+        }
+        Node& node = nodes_[it->second];
+        const uint32_t mailCount = folders[i].mail_count;
+        const bool provisional = folders[i].provisional != 0;
+        const bool damaged = folders[i].damaged != 0;
+        if (node.mailCount == mailCount && node.provisional == provisional &&
+            node.damaged == damaged) {
+            continue;
+        }
+        node.mailCount = mailCount;
+        node.provisional = provisional;
+        if (damaged && !node.damaged) {
+            node.damaged = true;
+            damagedNames_.emplace_back(folders[i].name ? folders[i].name : "");
+        }
+        const QModelIndex row = nodeIndex(it->second);
+        emit dataChanged(row, row, {Qt::DisplayRole, DamagedRole});
+    }
+}
+
+/* The model index of a node slot: its row is its position among its parent's
+ * children (or among the roots). Used only by the snapshot patch. */
+QModelIndex FolderTreeModel::nodeIndex(int nodeIdx) const {
+    const int parentIdx = nodes_[nodeIdx].parentIdx;
+    int row = 0;
+    if (parentIdx < 0) {
+        row = static_cast<int>(std::find(roots_.begin(), roots_.end(), nodeIdx) - roots_.begin());
+    } else {
+        const auto& siblings = nodes_[parentIdx].children;
+        row = static_cast<int>(std::find(siblings.begin(), siblings.end(), nodeIdx) - siblings.begin());
+    }
+    return createIndex(row, Column::Name, nodeIdx);
 }
 
 int FolderTreeModel::rowCount(const QModelIndex& parent) const {

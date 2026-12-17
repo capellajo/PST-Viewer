@@ -3,6 +3,7 @@
 #include <functional>
 
 #include <QDropEvent>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QSplitter>
 #include <QStyle>
@@ -56,6 +57,45 @@ ShellWindow::ShellWindow(OpenController& controller, const Tokens& tokens, Theme
     bannerMetaLabel_->setWordWrap(true);
     bannerMetaLabel_->hide();
 
+    /* ui-design SCR-DESK-003: the index strip is the §4 banner pattern used as
+     * a non-dismissible state line in the tree-region header — it never
+     * replaces the tree, never stacks and carries no close affordance. Built
+     * once here, shown only while a worker is live (U-014), hidden once the
+     * index is terminal. */
+    indexStrip_ = new QWidget(treePane_);
+    indexStrip_->setObjectName(QStringLiteral("index-strip"));
+
+    indexProgress_ = new QProgressBar(indexStrip_);
+    indexProgress_->setObjectName(QStringLiteral("index-progress"));
+    /* design.md §4 pins the bar at 8 px, i.e. size.space.sm. Qt does not honour
+     * a QSS height on QProgressBar (measured 19 px for an 8 px rule), so the
+     * dimension is applied here while the colours stay in the generated QSS. */
+    indexProgress_->setFixedHeight(tokens_.dimension("size.space", "sm"));
+    indexProgress_->setTextVisible(false);  /* the numbers are the line below the bar */
+
+    indexText_ = new QLabel(indexStrip_);
+    indexText_->setObjectName(QStringLiteral("index-progress-text"));
+    indexText_->setWordWrap(true);
+
+    indexCancel_ = new QPushButton(QString::fromStdString(messages::cancelIndexingLabel()),
+                                   indexStrip_);
+    indexCancel_->setObjectName(QStringLiteral("index-cancel"));
+    /* U-014: 44 px hit area (size.control.targetMin); the 40 px *visual* box
+     * comes from an inset border of (targetMin - height)/2 in the strip's own
+     * tint, derived from size.control in the QSS — no literal. Keyboard-
+     * reachable, one press cancels, no confirmation step. */
+    indexCancel_->setFixedHeight(tokens_.dimension("size.control", "targetMin"));
+    QObject::connect(indexCancel_, &QPushButton::clicked, this, [this]() {
+        controller_.cancelIndexing();
+        refresh();
+    });
+
+    QHBoxLayout* stripRow = new QHBoxLayout(indexStrip_);
+    stripRow->addWidget(indexProgress_, 1);
+    stripRow->addWidget(indexText_, 1);
+    stripRow->addWidget(indexCancel_);
+    indexStrip_->hide();
+
     placeholderLabel_ = new QLabel(QString::fromStdString(messages::emptyTree()), treePane_);
     placeholderLabel_->setObjectName(QStringLiteral("placeholder"));
 
@@ -67,6 +107,7 @@ ShellWindow::ShellWindow(OpenController& controller, const Tokens& tokens, Theme
 
     treeLayout->addWidget(bannerLabel_);
     treeLayout->addWidget(bannerMetaLabel_);
+    treeLayout->addWidget(indexStrip_);
     treeLayout->addWidget(placeholderLabel_);
     treeLayout->addWidget(treeView_);
 
@@ -104,6 +145,10 @@ ShellWindow::ShellWindow(OpenController& controller, const Tokens& tokens, Theme
     if (tokens_.statusBarHeight() > 0) {
         statusBar()->setFixedHeight(tokens_.statusBarHeight());
     }
+
+    /* The 250 ms poll (D-114) repaints the strip through the window, so the
+     * controller never touches widgets directly. */
+    controller_.setRefreshCallback([this]() { refresh(); });
 
     refresh();
 }
@@ -173,5 +218,46 @@ void ShellWindow::refresh() {
                 : QString::fromStdString(messages::noFolders()));  /* opened, zero folders */
     }
 
+    /* ui-design §SCR-DESK-003: the strip is the tree-region header's
+     * non-dismissible state line while a worker is live, and it is gone once
+     * the index is terminal — the terminal row lives in the status bar (§4).
+     * U-012: an unknown estimate paints the busy indicator instead of a fill. */
+    const OpenController::IndexState index = controller_.indexState();
+    if (index.live) {
+        if (index.indeterminate) {
+            indexProgress_->setRange(0, 0);  /* Qt's busy indicator (U-012) */
+        } else {
+            indexProgress_->setRange(0, static_cast<int>(index.estimate));
+            indexProgress_->setValue(static_cast<int>(index.indexed));
+        }
+        indexText_->setText(QString::fromStdString(
+            messages::progressText(index.indexed, index.estimate)));
+        indexCancel_->show();
+        indexProgress_->show();
+        indexText_->show();
+        indexStrip_->show();
+    } else {
+        /* Every part of the strip is hidden individually: QWidget::isVisible()
+         * reports only the widget's own hidden flag, so a child of a hidden
+         * strip would still answer "visible" — and the done-when asserts that
+         * index-progress and index-cancel are not visible once terminal. */
+        indexStrip_->hide();
+        indexCancel_->hide();
+        indexProgress_->hide();
+        indexText_->hide();
+        indexProgress_->setValue(0);
+        indexText_->clear();
+    }
+
     statusLabel_->setText(controller_.statusText());
+    /* §4: the terminal index row is tinted by its kind (success / warning);
+     * a plain line keeps the status bar's muted colour. Same polish caveat as
+     * the banner: an object-name change needs a re-polish to reach the QSS. */
+    const OpenController::StatusKind kind = controller_.statusKind();
+    statusLabel_->setObjectName(kind == OpenController::StatusSuccess
+                                ? QStringLiteral("status-success")
+                                : kind == OpenController::StatusWarning
+                                ? QStringLiteral("status-warning")
+                                : QStringLiteral("status-plain"));
+    statusLabel_->style()->polish(statusLabel_);
 }

@@ -11,7 +11,11 @@
  *    the open still returns PST_OK;
  * 6. (T7) every §3.3 error code reaches its own banner row, the meta line
  *    follows ui-design §3, damage surfaces as a warning plus the model role,
- *    and PST_ERR_ARG keeps the row-1 fallback (D-104).
+ *    and PST_ERR_ARG keeps the row-1 fallback (D-104);
+ * 7. (T6) the index strip: live strip painted at the first poll, terminal
+ *    state clears it and puts the §3.4 row in the status line, „Abbrechen"
+ *    aborts and keeps the tree, the swap funnel clears the model before the
+ *    new tree, and snapshot polls patch counts in place without a rebuild.
  *
  * Run with QT_QPA_PLATFORM=offscreen. Fixtures come from FIXTURES_DIR.
  */
@@ -21,6 +25,7 @@
 #include <QCoreApplication>
 #include <QDropEvent>
 #include <QFile>
+#include <QImage>
 #include <QMimeData>
 #include <QTemporaryDir>
 #include <QUrl>
@@ -32,6 +37,7 @@
 
 #include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <string>
 #include <vector>
@@ -80,6 +86,57 @@ const std::vector<QString> kOkKeys = {
 const std::vector<QString> kErrorKeys = {
     "ts", "event", "outcome", "code", "path_hash", "elapsed_ms"};
 
+/* The painted box of a rendered control (U-014): rows dominated by the tinted
+ * inset border are not paint; fill background and label ink are. The border —
+ * not the glyph coverage — delimits the box, so dense text in a narrow button
+ * never cuts a row out of it. */
+int paintedHeight(const QImage& image, QRgb borderTint) {
+    int rows = 0;
+    for (int y = 0; y < image.height(); ++y) {
+        int tinted = 0;
+        for (int x = 0; x < image.width(); ++x) {
+            if (image.pixel(x, y) == borderTint) ++tinted;
+        }
+        if (tinted * 2 <= image.width()) ++rows;
+    }
+    return rows;
+}
+
+/* Every Count cell of the tree, depth-first — the model's own view of the
+ * counts (ui-design §SCR-TREE-001: "≈ 100" while provisional, "100" once the
+ * index verified it). */
+std::vector<QString> countCells(const FolderTreeModel& model) {
+    std::vector<QString> cells;
+    std::function<void(const QModelIndex&)> walk = [&](const QModelIndex& parent) {
+        cells.push_back(model.data(parent, Qt::DisplayRole).toString());
+        for (int row = 0; row < model.rowCount(parent); ++row) {
+            walk(model.index(row, FolderTreeModel::Count, parent));
+        }
+    };
+    for (int row = 0; row < model.rowCount(); ++row) {
+        walk(model.index(row, FolderTreeModel::Count));
+    }
+    return cells;
+}
+
+uint32_t cellCount(const QString& cell) {
+    QString digits;
+    for (const QChar& character : cell) {
+        if (character.isDigit()) {
+            digits += character;
+        }
+    }
+    return digits.isEmpty() ? 0u : digits.toUInt();
+}
+
+uint32_t sumCells(const std::vector<QString>& cells) {
+    uint32_t total = 0;
+    for (const QString& cell : cells) {
+        total += cellCount(cell);
+    }
+    return total;
+}
+
 /* Qt delivers Drop only through its drag manager: a hand-built QDropEvent
  * posted to a widget is not dispatched to dropEvent (QWidget::event returns
  * false for it). The probe therefore calls the window's own dropEvent
@@ -114,6 +171,11 @@ private slots:
     void argCodeKeepsTheRowOneFallback();
     void indexWriteRunsWhenConfigured();
     void indexWriteFailureNeverFailsTheOpen();
+    void progressStripPaintsLiveThenGoesTerminal();
+    void indeterminateBarWhenEstimateIsZero();
+    void abortHidesStripAndKeepsTheTree();
+    void swapFunnelClearsModelBeforeNewTree();
+    void snapshotPatchesCountsInPlaceWithoutRebuild();
 };
 
 void TestOpenController::sha256KnownVector() {
@@ -176,7 +238,15 @@ void TestOpenController::cleanFixturePopulatesModel() {
     QCOMPARE(model.parent(child), postfach);
 
     QVERIFY(controller.statusText().contains("clean.pst"));
-    QVERIFY(controller.statusText().contains(QString::fromStdString(messages::indexingPending())));
+    /* FEAT-003 ui-design §SCR-DESK-003: no PST_INDEX_DB is set here, so no
+     * worker ever ran — the status line carries no progress row at all. This
+     * supersedes FEAT-002's „Indexierung: noch nicht gestartet" row, which the
+     * index design explicitly rules out (§3.4: no regression to pending). */
+    QCOMPARE(controller.statusText(), QString("clean.pst"));
+    QVERIFY(!controller.statusText().contains(
+        QString::fromStdString(messages::indexingPending())));
+    QCOMPARE(controller.indexState().ran, false);
+    QCOMPARE(controller.indexState().live, false);
     QCOMPARE(controller.bannerKind(), OpenController::None);
 }
 
@@ -503,6 +573,270 @@ void TestOpenController::indexWriteFailureNeverFailsTheOpen() {
     QCOMPARE(outcome.folderCount, 2u);
     QCOMPARE(controller.bannerKind(), OpenController::None);
     QCOMPARE(controller.model().rowCount(), 1);
+
+    unsetenv("PST_INDEX_DB");
+}
+
+void TestOpenController::progressStripPaintsLiveThenGoesTerminal() {
+    /* Done-when (T6), AC-01: mails.pst with an index DB first paints the strip
+     * — determinate bar below 100 %, „Abbrechen" present, no terminal row —
+     * and once the worker is done the strip and button are gone while the
+     * status line carries indexingDone() (ui-design §5, technical-design §3.4). */
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    setenv("PST_INDEX_DB", (dir.path() + "/index.db").toUtf8().constData(), 1);
+
+    OpenController controller((dir.path() + "/open.log").toStdString());
+    Tokens tokens;
+    QVERIFY(Tokens::load(QStringLiteral(TOKENS_PATH), tokens));
+    /* U-014 measures the painted box from the render, so the token QSS must
+     * be live — applied the way production applies it (main.cpp:37). */
+    applyTheme(qApp, tokens, ThemeRole::Light);
+    ShellWindowProbe window(controller, tokens, ThemeRole::Light);
+    /* QWidget::isVisible() walks the parent chain: the strip children can only
+     * answer "visible" once the window itself is shown (offscreen platform). */
+    window.show();
+
+    /* Nothing opened yet: no strip, no progress line (ui-design §5 line 23). */
+    QVERIFY(!window.stripVisible());
+    QVERIFY(!window.cancelVisible());
+    QVERIFY(!window.progressVisible());
+
+    QVERIFY(controller.openPst(fixture("mails.pst")).ok);
+
+    /* openPst() polls synchronously (D-114), so the first painted state is
+     * deterministically live with nothing indexed yet: 0 of 250. */
+    const OpenController::IndexState first = controller.indexState();
+    QVERIFY(first.live);
+    QVERIFY(!first.indeterminate);
+    QCOMPARE(first.indexed, 0u);
+    QCOMPARE(first.estimate, 250u);
+
+    QVERIFY(window.progressVisible());
+    QVERIFY(window.cancelVisible());
+    QCOMPARE(window.progressMaximum(), 250);
+    QCOMPARE(window.progressValue(), 0);
+    QVERIFY(window.progressValue() < window.progressMaximum());  /* fill < 100 % */
+    /* design.md §4: the determinate bar is 8 px tall — size.space.sm. */
+    QCOMPARE(window.progressHeight(), tokens.dimension("size.space", "sm"));
+    /* U-014: 40 px visual inside a 44 px hit area — the painted box is measured
+     * from the render, not from the widget geometry. */
+    QCOMPARE(window.cancelHitHeight(), tokens.dimension("size.control", "targetMin"));
+    const QImage button = window.cancelRender();
+    QCOMPARE(button.height(), window.cancelHitHeight());
+    const QRgb insetTint = QColor(tokens.color("info-soft", ThemeRole::Light)).rgb();
+    QCOMPARE(paintedHeight(button, insetTint), tokens.dimension("size.control", "height"));
+    QCOMPARE(window.progressLabel(), QString::fromStdString(messages::progressText(0, 250)));
+    /* ui-design §5 line 13: the strip never replaces the tree. */
+    QVERIFY(window.treeVisible());
+    QVERIFY(!window.statusText().contains(QString::fromStdString(messages::indexingDone())));
+
+    /* The 250 ms timer drives it to terminal (AC-02: counts only grow). */
+    for (int poll = 0; poll < 8 && controller.indexState().live; ++poll) {
+        QTest::qWait(OpenController::pollIntervalMs());
+    }
+    QVERIFY(!controller.indexState().live);
+    QVERIFY(controller.indexState().done);
+    QVERIFY(controller.indexState().ran);
+    QCOMPARE(window.stripVisible(), false);
+    QCOMPARE(window.progressVisible(), false);
+    QCOMPARE(window.cancelVisible(), false);
+    QVERIFY(window.statusText().contains(QString::fromStdString(messages::indexingDone())));
+    QCOMPARE(controller.statusKind(), OpenController::StatusSuccess);
+    QCOMPARE(window.statusName(), QStringLiteral("status-success"));
+
+    unsetenv("PST_INDEX_DB");
+}
+
+void TestOpenController::indeterminateBarWhenEstimateIsZero() {
+    /* U-012: no estimate means the bar has nothing to fill — Qt's busy
+     * indicator — and the label is „Indexierung läuft"; the tree region keeps
+     * its own empty state beside the strip (ui-design §5 line 13, §3). */
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    setenv("PST_INDEX_DB", (dir.path() + "/index.db").toUtf8().constData(), 1);
+
+    OpenController controller((dir.path() + "/open.log").toStdString());
+    Tokens tokens;
+    QVERIFY(Tokens::load(QStringLiteral(TOKENS_PATH), tokens));
+    ShellWindowProbe window(controller, tokens, ThemeRole::Light);
+    window.show();  /* visibility probes need a shown window (see above) */
+
+    const auto outcome = controller.openPst(fixture("no-folders.pst"));
+    QVERIFY(outcome.ok);
+    QCOMPARE(outcome.folderCount, 0u);
+
+    const OpenController::IndexState live = controller.indexState();
+    QVERIFY(live.live);
+    QVERIFY(live.indeterminate);
+    QVERIFY(window.progressVisible());
+    QCOMPARE(window.progressMaximum(), 0);   /* QProgressBar busy indicator */
+    QCOMPARE(window.progressLabel(), QString::fromUtf8("Indexierung läuft"));
+    QCOMPARE(window.progressLabel(), QString::fromStdString(messages::progressText(0, 0)));
+    QCOMPARE(window.placeholderText(), QString::fromStdString(messages::noFolders()));
+    QVERIFY(!window.treeVisible());
+
+    /* Terminal without a terminal row: the ABI reports done with zero indexed
+     * mails and zero snapshot rows, which is exactly what a worker that never
+     * ran reports — so ui-design §5 line 23's "no progress line at all" holds
+     * here for the right reason (see the T6 observation in tasks.md). */
+    for (int poll = 0; poll < 8 && controller.indexState().live; ++poll) {
+        QTest::qWait(OpenController::pollIntervalMs());
+    }
+    QVERIFY(!controller.indexState().live);
+    QVERIFY(!controller.indexState().ran);
+    QVERIFY(!window.statusText().contains(QString::fromUtf8("Indexierung")));
+    QCOMPARE(window.placeholderText(), QString::fromStdString(messages::noFolders()));
+
+    unsetenv("PST_INDEX_DB");
+}
+
+void TestOpenController::abortHidesStripAndKeepsTheTree() {
+    /* D-113, AC-03: one click on „Abbrechen" stops the worker, the strip and
+     * button disappear, the status line names the partial index, and the tree
+     * that was already rendered stays browsable. */
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    setenv("PST_INDEX_DB", (dir.path() + "/index.db").toUtf8().constData(), 1);
+
+    OpenController controller((dir.path() + "/open.log").toStdString());
+    Tokens tokens;
+    QVERIFY(Tokens::load(QStringLiteral(TOKENS_PATH), tokens));
+    ShellWindowProbe window(controller, tokens, ThemeRole::Light);
+    window.show();  /* visibility probes need a shown window (see above) */
+
+    /* huge.pst indexes 10 000 records over 100 chunks: a real live window. */
+    QVERIFY(controller.openPst(fixture("huge.pst")).ok);
+    QVERIFY(controller.indexState().live);
+    QCOMPARE(controller.indexState().estimate, 10000u);
+    QVERIFY(window.cancelVisible());
+
+    /* worker.rs sets `aborted` at the next chunk top, not inside the ABI call,
+     * so the terminal state surfaces within a poll or two (§3.3 semantics). */
+    for (int spin = 0; spin < 40 && !controller.indexState().aborted; ++spin) {
+        QTest::qWait(25);
+        controller.cancelIndexing();
+    }
+    QVERIFY(controller.indexState().aborted);
+    const uint32_t frozen = controller.indexState().indexed;
+
+    QTest::qWait(OpenController::pollIntervalMs());
+    QCOMPARE(controller.indexState().indexed, frozen);  /* AC-03: frozen, not growing */
+    QVERIFY(!window.progressVisible());
+    QVERIFY(!window.cancelVisible());
+    QVERIFY(window.statusText().contains(QString::fromStdString(messages::indexingAborted())));
+    QCOMPARE(controller.statusKind(), OpenController::StatusWarning);
+    QCOMPARE(window.statusName(), QStringLiteral("status-warning"));
+    QCOMPARE(controller.model().totalFolderCount(), 4u);  /* D-113: tree untouched */
+    QVERIFY(window.treeVisible());
+
+    unsetenv("PST_INDEX_DB");
+}
+
+void TestOpenController::swapFunnelClearsModelBeforeNewTree() {
+    /* AC-04, FR-FILE-007 / FR-BROW-008, U-016: every open funnels through
+     * closeCurrent() — the model is cleared and refreshed *before* pst_open,
+     * and exactly one handle is live afterwards. */
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    setenv("PST_INDEX_DB", (dir.path() + "/index.db").toUtf8().constData(), 1);
+
+    OpenController controller((dir.path() + "/open.log").toStdString());
+    std::vector<uint32_t> rowsAtRefresh;
+    controller.setRefreshCallback([&rowsAtRefresh, &controller]() {
+        rowsAtRefresh.push_back(static_cast<uint32_t>(controller.model().rowCount()));
+    });
+
+    QVERIFY(controller.openPst(fixture("mails.pst")).ok);
+    const uint64_t first = controller.handle();
+    QVERIFY(first != 0);
+    QCOMPARE(controller.model().totalFolderCount(), 4u);
+
+    QVERIFY(controller.openPst(fixture("clean.pst")).ok);
+    const uint64_t second = controller.handle();
+    QVERIFY(second != 0);
+    QVERIFY(second != first);
+
+    /* The refresh openPst fires paints the old payload; the refresh
+     * closeCurrent() issued for the swap sees the cleared tree; the new
+     * payload render comes after it — nothing stale survives the swap. */
+    QVERIFY(rowsAtRefresh.size() >= 3);
+    QCOMPARE(rowsAtRefresh[1], 0u);
+    QVERIFY(rowsAtRefresh.back() > 0u);
+    QCOMPARE(controller.model().totalFolderCount(), 2u);
+
+    pst_progress progress{};
+    QCOMPARE(pst_index_progress(first, &progress), PST_ERR_ARG);   /* AC-04: old handle gone */
+    QCOMPARE(pst_index_progress(second, &progress), PST_OK);
+    QCOMPARE(pst_index_cancel(first), PST_ERR_ARG);
+
+    unsetenv("PST_INDEX_DB");
+}
+
+void TestOpenController::snapshotPatchesCountsInPlaceWithoutRebuild() {
+    /* AC-02, D-115: applySnapshot patches the Count column in place — the
+     * payload render is the only modelReset (ADR-004), the "≈" provisional
+     * prefix disappears as folders are verified, and the totals never fall. */
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    setenv("PST_INDEX_DB", (dir.path() + "/index.db").toUtf8().constData(), 1);
+
+    /* Declared before the controller: ~OpenController closes the handle, and
+     * closeCurrent() clears the tree (FR-BROW-008), which fires modelReset —
+     * so the lambdas below still run at teardown and must not point into
+     * locals that were destroyed first. */
+    int resets = 0;
+    int patches = 0;
+    std::vector<QString> payload;
+
+    OpenController controller((dir.path() + "/open.log").toStdString());
+    FolderTreeModel& model = controller.model();
+
+    QObject::connect(&model, &QAbstractItemModel::modelReset,
+                     [&model, &resets, &payload]() {
+                         ++resets;
+                         payload = countCells(model);  /* cells at render time */
+                     });
+    QObject::connect(&model, &QAbstractItemModel::dataChanged,
+                     [&patches](const QModelIndex&, const QModelIndex&, const QVector<int>& roles) {
+                         if (roles.contains(Qt::DisplayRole)) {
+                             ++patches;
+                         }
+                     });
+
+    QVERIFY(controller.openPst(fixture("mails.pst")).ok);
+    QCOMPARE(resets, 1);  /* the payload render — snapshots never rebuild (D-115) */
+
+    /* The payload render is the provisional state (ui-design §3): the ABI
+     * payload carries only walked folders (marshal skips the root container,
+     * abi.rs skip(1)) and every walked folder is count-provisional
+     * (structure.rs:281), so every tree cell renders "≈ N" at first paint.
+     * Captured at the reset itself — by the time openPst returns the fast
+     * mails worker may already have verified some folders, so "every cell
+     * is ≈" only holds at render time. */
+    QCOMPARE(payload.size(), model.totalFolderCount());
+    int provisionalCells = 0;
+    for (const QString& cell : payload) {
+        if (cell.startsWith(QString::fromUtf8("≈"))) {
+            ++provisionalCells;
+        }
+    }
+    QCOMPARE(provisionalCells, static_cast<int>(model.totalFolderCount()));
+    const uint32_t startTotal = sumCells(payload);
+
+    for (int poll = 0; poll < 8 && controller.indexState().live; ++poll) {
+        QTest::qWait(OpenController::pollIntervalMs());
+        const uint32_t total = sumCells(countCells(model));
+        QVERIFY(total >= startTotal);  /* AC-02: counts never decrease */
+    }
+
+    const std::vector<QString> verified = countCells(model);
+    QCOMPARE(patches > 0, true);
+    for (const QString& cell : verified) {
+        QVERIFY(!cell.startsWith(QString::fromUtf8("≈")));  /* FR-BROW-004 */
+    }
+    QCOMPARE(sumCells(verified), 250u);
+    QCOMPARE(resets, 1);
 
     unsetenv("PST_INDEX_DB");
 }
