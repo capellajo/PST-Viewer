@@ -7,11 +7,14 @@
  * PST_DATA_DIR let a test harness observe the real painted window and a
  * clean exit code. Nothing in the shipped contract changes: with no argv and
  * no env vars the behaviour is exactly the interactive one. */
+#include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 
 #include <QApplication>
 #include <QImage>
+#include <QPushButton>
 #include <QStandardPaths>
 #include <QTimer>
 
@@ -82,6 +85,91 @@ int main(int argc, char* argv[]) {
          * needs to poll the window while it is still open. */
         const char* hold = getenv("PST_E2E_HOLD_MS");
         const int holdMs = hold ? atoi(hold) : 0;
+
+        /* FEAT-003 T7 journeys need *events* mid-session, not just a frame
+         * after the first paint: a second open through the *same* openPst
+         * (PST_E2E_OPEN2_MS, argv[2]), a frame grabbed while the index strip
+         * is *provably* live (PST_E2E_SHOT_LIVE), a press of the real
+         * „Abbrechen" button at that same moment (PST_E2E_ABORT_ON_LIVE), and
+         * a frame grabbed when the controller reports a terminal state
+         * (PST_E2E_SHOT_TERMINAL). "Mid-index" and "terminal" are properties
+         * of the indexing state, not of wall-clock time — a 50 ms observer
+         * shoots when the state says so, so the journeys cannot pass by luck.
+         * Every one of these is env-gated: with the vars unset the behaviour
+         * is exactly the old shot-and-hold seam. PST_E2E_TRACE additionally
+         * prints the observed index state per observer tick — the diagnostic
+         * that proves a journey's shot was state-driven rather than timed. */
+        const char* open2 = getenv("PST_E2E_OPEN2_MS");
+        if (open2 != nullptr && argc > 2) {
+            QTimer::singleShot(atoi(open2), &app, [&]() {
+                controller.openPst(QString::fromLocal8Bit(argv[2]));
+            });
+        }
+        const char* shot2 = getenv("PST_E2E_SHOT2");
+        if (shot2 != nullptr) {
+            const char* shot2At = getenv("PST_E2E_SHOT2_AT_MS");
+            const int when = shot2At ? atoi(shot2At) : holdMs;
+            /* Scheduled before the quit timer, so a frame is grabbed before
+             * the loop closes even when the times collide. */
+            QTimer::singleShot(when, &app, [&]() {
+                window.grab().toImage().save(QString::fromLocal8Bit(shot2), "PNG");
+            });
+        }
+
+        const char* liveShot = getenv("PST_E2E_SHOT_LIVE");
+        const char* terminalShot = getenv("PST_E2E_SHOT_TERMINAL");
+        const bool abortOnLive = getenv("PST_E2E_ABORT_ON_LIVE") != nullptr;
+        if (liveShot != nullptr || terminalShot != nullptr) {
+            /* Parented to the app: a local QTimer would be destroyed before
+             * app.exec() ever runs its ticks. */
+            QTimer* observer = new QTimer(&app);
+            observer->setInterval(50);
+            bool liveGrabbed = false;
+            bool terminalGrabbed = false;
+            const char* trace = getenv("PST_E2E_TRACE");
+            long long traceTick = 0;
+            const auto traceStart = std::chrono::steady_clock::now();
+            QObject::connect(observer, &QTimer::timeout, [&]() {
+                const OpenController::IndexState state = controller.indexState();
+                if (trace != nullptr) {
+                    ++traceTick;
+                    const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                         std::chrono::steady_clock::now() - traceStart).count();
+                    std::fprintf(stderr, "t=%lld ms tick %lld: live=%d indeterminate=%d ran=%d indexed=%u estimate=%u done=%d aborted=%d failed=%d\n",
+                                 ms, traceTick, int(state.live), int(state.indeterminate), int(state.ran),
+                                 state.indexed, state.estimate, int(state.done), int(state.aborted), int(state.failed));
+                }
+                /* The determinate bar is partial when the worker is live with a
+                 * known estimate and has indexed some but not all records
+                 * (U-012). "Some" must be *paintable*: the track is ~94 px wide,
+                 * so 100 of 10 000 rounds to 0 px and the proof would be a
+                 * strip with no fill at all. The shot waits for ~5 % indexed —
+                 * unmistakably partial, unmistakably filled. */
+                const bool partialBar = state.live && !state.indeterminate
+                                     && state.indexed * 20 >= state.estimate
+                                     && state.indexed < state.estimate;
+                if (!liveGrabbed && partialBar) {
+                    liveGrabbed = true;
+                    if (liveShot != nullptr) {
+                        window.grab().toImage().save(QString::fromLocal8Bit(liveShot), "PNG");
+                    }
+                    if (abortOnLive) {
+                        if (QPushButton* cancel = window.findChild<QPushButton*>(QStringLiteral("index-cancel"))) {
+                            cancel->click();
+                        }
+                    }
+                }
+                if (!terminalGrabbed && !state.live && state.ran) {
+                    terminalGrabbed = true;
+                    if (terminalShot != nullptr) {
+                        window.grab().toImage().save(QString::fromLocal8Bit(terminalShot), "PNG");
+                        observer->stop();
+                        QApplication::quit();  /* the window stayed open until terminal */
+                    }
+                }
+            });
+            observer->start();
+        }
         QTimer::singleShot(holdMs, &app, &QApplication::quit);
     }
 

@@ -26,6 +26,7 @@ built against exactly this layout. Little-endian throughout.
 | `encrypted.pst` | 1104 | nested.pst with a **foreign** format GUID at bytes 8..24; magic and version 0x13 intact → header check answers `PST_ERR_ENCRYPTED` (D-101), not `NotAPst`. |
 | `damaged.pst` | 1000 | nested.pst cut at 1000: root, Postfach, Inbox and Archive resolve; Sent's NPTR (976..1008) is clipped to 24 of 32 bytes → partial tree, `DAMAGED` flag, and Postfach carries `damaged = true` (D-105). |
 | `mails.pst` | 35 184 | the first fixture with a **real mail item table** (D-116): 250 records in Postfach (100) → Inbox (100) → Archive (50), Sent 0. Slices `[0,100)`, `[100,200)`, `[200,250)`, `[250,250)`: Inbox crosses the 100-record chunk boundary (D-109) and Sent's slice is empty. For the indexing worker tests. |
+| `bulk.pst` | 27 201 184 | the **chunk-cadence** fixture (FEAT-003 T7): 200 000 records = 2000 full 100-record chunks over the four-folder shape. `huge.pst`'s 10 000 records index in under one 250 ms poll, so a *live* progress strip is unobservable through the real binary; this fixture spans ~4 poll intervals, which is what makes the mid-index journeys provable. Regenerated with `--bulk`. |
 | `huge.pst` | 1 GiB + 4 KiB | `--huge` only; four folders (4000/3000/2000/1000 = 10 000 records = exactly 100 full chunks) with a real item table, zero-padded. For the AC-06/AC-07 perf gate (>1 GB). Generated on demand, gitignored. |
 
 Every other fixture keeps `item_table_ref = 0` (no table) and its bytes are
@@ -37,7 +38,7 @@ Mail item table (FEAT-003, D-116):
 - referenced by the u64 at absolute offset **536** inside the NAFR; 0 = none.
   For `mails.pst` (4 folders) the table sits at `592 + 128*4 = 1104`.
 - header 16 B: `record_count` u64 (= 250 for `mails.pst`, 10 000 for
-  `huge.pst`), `stride` u64 (= 104).
+  `huge.pst`, 200 000 for `bulk.pst`), `stride` u64 (= 104).
 - records are 104 B each (little-endian): `folder_id` u64 (matches the walked
   NPTR's id, 1-based), `class` u64 (= 20), subject 32 B (16 UTF-16LE units),
   sender 24 B (12 units), `body_offset` u64, `body_length` u64 (= 24),

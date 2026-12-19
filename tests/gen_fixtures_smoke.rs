@@ -11,7 +11,7 @@ use std::process::Command;
 
 const FIXTURES: &str =
     "clean.pst nested.pst truncated.pst garbage.bin no-folders.pst encrypted.pst damaged.pst \
-     mails.pst";
+     mails.pst bulk.pst";
 
 // Where the generator puts the mail item table, per D-116: directly after the
 // last folder block (592 + 4 * 128 for a four-folder fixture).
@@ -36,6 +36,7 @@ fn generate(out: &Path) {
     let status = Command::new(env!("CARGO_BIN_EXE_gen-fixtures"))
         .arg("--out")
         .arg(out)
+        .arg("--bulk")
         .status()
         .expect("fixture generator ran");
     assert!(status.success(), "gen-fixtures exited non-zero");
@@ -60,6 +61,18 @@ fn regeneration_is_byte_identical() {
         !dir.join("huge.pst").exists(),
         "huge.pst must not appear without --huge"
     );
+
+    // bulk.pst (FEAT-003 T7): the fixture whose 200 000 records / 2000 chunks
+    // make the chunk cadence span several 250 ms polls.
+    let bulk_base = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let bulk = fs::read(bulk_base.join("bulk.pst")).expect("bulk.pst");
+    let table = u64_at(&bulk, 536) as usize;
+    assert_eq!(
+        u64_at(&bulk, table) as usize,
+        200_000,
+        "bulk.pst carries exactly 200 000 records (2000 chunks, D-109)"
+    );
+    assert_eq!(u64_at(&bulk, table + 8) as usize, RECORD_STRIDE, "bulk.pst stride");
 }
 
 #[test]

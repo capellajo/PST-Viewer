@@ -293,6 +293,36 @@ fn huge_tree() -> Vec<Folder> {
     ]
 }
 
+fn bulk_tree() -> Vec<Folder> {
+    // 200 000 records = 2000 chunks over the same four-folder shape. AC-06's
+    // 10 000-record fixture indexes in well under one 250 ms poll interval
+    // (measured: done at the first timer poll), so the E2E journeys in T7
+    // cannot observe a *live* strip on it. This fixture spans ~4 polls, which
+    // makes the painted partial bar a provable state rather than a lucky one.
+    vec![
+        Folder {
+            name: "Postfach",
+            mail_count: 80000,
+            children: vec![1, 3],
+        },
+        Folder {
+            name: "Inbox",
+            mail_count: 60000,
+            children: vec![2],
+        },
+        Folder {
+            name: "Archive",
+            mail_count: 40000,
+            children: vec![],
+        },
+        Folder {
+            name: "Sent",
+            mail_count: 20000,
+            children: vec![],
+        },
+    ]
+}
+
 fn no_folders() -> Vec<Folder> {
     // valid header + NAFR; the root container has no children -> zero folders
     vec![]
@@ -311,6 +341,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mut out = PathBuf::from("tests/fixtures");
     let mut huge = false;
+    let mut bulk = false;
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -320,6 +351,10 @@ fn main() {
             }
             "--huge" => {
                 huge = true;
+                i += 1;
+            }
+            "--bulk" => {
+                bulk = true;
                 i += 1;
             }
             a => {
@@ -385,5 +420,14 @@ fn main() {
         let mut f = fs::File::create(&path).expect("create huge fixture");
         f.write_all(&big).expect("write huge fixture");
         println!("wrote {} ({} bytes)", path.display(), big.len());
+    }
+
+    if bulk {
+        // The T7 E2E indexing journeys: 40 000 records, no GiB padding.
+        let bytes = build_tree(&bulk_tree(), true);
+        let path = out.join("bulk.pst");
+        let mut f = fs::File::create(&path).expect("create bulk fixture");
+        f.write_all(&bytes).expect("write bulk fixture");
+        println!("wrote {} ({} bytes)", path.display(), bytes.len());
     }
 }
