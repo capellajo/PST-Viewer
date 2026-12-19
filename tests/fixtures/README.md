@@ -7,9 +7,14 @@ in that file's doc comment and pinned by `tests/gen_fixtures_smoke.rs`.
 Regenerate:
 
 ```sh
-cargo run --quiet --bin gen-fixtures            # writes into tests/fixtures/
+cargo run --quiet --bin gen-fixtures                              # writes into tests/fixtures/
+cargo run --quiet --bin gen-fixtures -- --huge --bulk            # the two on-demand fixtures
 cargo run --quiet --bin gen-fixtures -- --out /tmp/fixtures --huge
 ```
+
+`huge.pst` is gitignored but **required** by `shell/tests/test_open_controller.cpp`
+(`abortHidesStripAndKeepsTheTree`): generate it before running `ctest`, otherwise
+that shell test fails on the missing fixture.
 
 The generator is a **simplified MS-PST subset**, not a real Outlook file:
 technical-design §8 open item 2 defers the exact real-world offsets to
