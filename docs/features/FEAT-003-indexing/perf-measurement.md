@@ -10,7 +10,7 @@
 | Fixture | Indexing finished at | Records committed | Chunk commits | Peak RSS range | Process wall time |
 |---|---|---|---|---|---|
 | baseline, no fixture | — (no worker ever starts) | — | — | 70 500–70 904 kB | 0.08 s |
-| `nested.pst` (tree only) | t = 207–240 ms | 0 (`nested.pst` has no item-table reference — pinned by `mail_less_fixtures_expose_no_table`) | 0 | 75 120–76 188 kB | 0.31–0.34 s |
+| `nested.pst` (tree only) | t = 207–240 ms | 0 — the estimate is 19 (the sum of NPTR mail counts, `src/open/mod.rs:149`), but the fixture has no item-table reference, so the worker commits nothing (`mail_less_fixtures_expose_no_table`) | 0 | 75 120–76 188 kB | 0.31–0.34 s |
 | `mails.pst` | t = 203–260 ms | 250 | 3 | 75 636–76 008 kB | 0.30–0.37 s |
 | `huge.pst` (1.02 GiB, 6 reps) | t = 207–260 ms | 10 000 | 100 | 77 392–78 960 kB | 0.31–0.37 s |
 | `bulk.pst` (200 000 records, 6 reps) | t = 519–723 ms | 200 000 | 2 000 | 77 344–78 204 kB | 0.73–0.94 s |
