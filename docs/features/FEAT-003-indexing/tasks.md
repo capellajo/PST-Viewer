@@ -97,7 +97,7 @@ Order is dependency order: schema → fixtures → record enumeration → worker
   - **Design:** §3.3, §3.4, §5, D-111, D-113, D-114, D-115; AC-01, AC-02, AC-04, AC-05.
   - **Cites:** FR-FILE-002, FR-FILE-007, FR-FILE-009, FR-BROW-004, FR-BROW-008, NFR-USE-002; ui-design SCR-DESK-003/002 supplements.
 
-^- [x] **7. E2E extension: UC-001 indexing journeys on the real binary**
+- [x] **7. E2E extension: UC-001 indexing journeys on the real binary**
   - **Does:** extend `shell/tests/e2e_journey.cpp` with the FEAT-003 journeys through the real `pstshell`: (a) open `mails.pst` with an index DB, hold, observe the progress strip pixels mid-index (determinate fill, info tint), then completion; (b) abort mid-index via the real `index-cancel` button press, observe the aborted status line and a still-painted partial tree; (c) swap: open `nested.pst`, then `clean.pst` through the real file-open path, assert the old model is cleared before the new rows appear (FR-BROW-008) and no two handles live. *(E2E is owed: UC-001 indexing is in architecture §6.1 critical flows.)*
   - **Done when:** ctest green with the new journeys; the mid-index strip is proven by painted info-tint runs with a partial bar, not by a status string; the abort journey proves terminal-state pixels (no strip, warning status ink); the swap journey proves empty-before-load through the status/model counts in the log. Windows-side execution deferred as in FEAT-001/FEAT-002 (no runners, DEF-001). *(demonstration: `ctest --test-dir shell/build` run counts.)*
   - **Demonstration (run, not asserted, 2026-12-19):**
