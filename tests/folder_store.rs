@@ -665,3 +665,72 @@ fn one_connection_serves_the_worker_and_the_shell_at_once() {
     assert_eq!(store.mail_count(&key).unwrap(), 500, "all chunks committed");
     assert_eq!(store.folder_count().unwrap(), 3, "the folder rows survived the interleaving");
 }
+
+// ---------------------------------------------------------------------------
+// FEAT-003 T8 — the store's error values and the mail-list page, exercised
+// directly. NFR-MNT-001's 80 % coverage gate is measured by cargo llvm-cov,
+// which only sees the Rust suite: the FFI half of the store is driven by the
+// C contract harness and cannot count here, so the paths below are covered
+// with unit tests rather than left to the ABI layer.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn store_errors_are_values_with_readable_messages_and_a_cause() {
+    let duplicate = IndexError::DuplicateId { id: 7 };
+    assert_eq!(format!("{duplicate}"), "duplicate folder id 7 in tree");
+    assert!(std::error::Error::source(&duplicate).is_none());
+
+    let missing = IndexError::ParentMissing { id: 3, parent_id: 9 };
+    assert_eq!(format!("{missing}"), "folder 3 references missing parent 9");
+    assert!(std::error::Error::source(&missing).is_none());
+
+    let migration = IndexError::Migration {
+        number: 3,
+        message: "no such table".into(),
+    };
+    assert_eq!(format!("{migration}"), "migration 3 failed: no such table");
+
+    // A real SQL failure arrives through From<rusqlite::Error> and keeps its cause.
+    let (_path, store) = fresh_db("error-cause");
+    let err = store
+        .insert_mail_chunk("key-err", &chunk(1, 999))
+        .unwrap_err();
+    assert!(matches!(err, IndexError::Sql(_)));
+    assert!(format!("{err}").starts_with("index database error:"));
+    assert!(std::error::Error::source(&err).is_some());
+}
+
+#[test]
+fn list_mails_pages_in_insertion_order_and_round_trips_every_field() {
+    let (_path, store) = fresh_db("mail-list");
+    store.replace_tree("key-list", &nested_tree()).expect("seed the folders");
+    store.insert_mail_chunk("key-list", &chunk(100, 2)).expect("page 1");
+    store.insert_mail_chunk("key-list", &chunk(100, 2)).expect("page 2");
+    store.insert_mail_chunk("key-list", &chunk(50, 3)).expect("page 3");
+
+    let first = store.list_mails("key-list", 2, 0, 100).expect("first page");
+    assert_eq!(first.len(), 100, "the page is capped by limit");
+    assert_eq!(first[0].subject, "Mail 0");
+    assert_eq!(first[99].subject, "Mail 99", "rows come back in insertion order");
+    assert_eq!(first[1].folder_id, 2);
+    assert_eq!(first[1].sender, Some("sender1@example.invalid".into()));
+    assert_eq!(first[1].sent_at, Some("2026-12-16T01:00:00Z".into()));
+    assert!(!first[1].is_read, "odd ids are unread in the fixture helper");
+    assert_eq!(first[3].attachment_count, 0);
+    assert_eq!(first[1].body_offset, 656, "only offsets travel, never bodies");
+    assert_eq!(first[1].body_length, 64);
+
+    assert_eq!(store.list_mails("key-list", 2, 100, 100).expect("second page").len(), 100);
+    assert_eq!(
+        store.list_mails("key-list", 2, 200, 100).expect("beyond the end").len(),
+        0,
+        "an offset past the last row is an empty page, not an error"
+    );
+    assert_eq!(store.list_mails("key-list", 3, 0, 100).expect("other folder").len(), 50);
+    assert_eq!(store.list_mails("key-list", 999, 0, 100).expect("unknown folder").len(), 0);
+    assert_eq!(
+        store.list_mails("other-key", 2, 0, 100).expect("other key").len(),
+        0,
+        "another key's rows are never served"
+    );
+}

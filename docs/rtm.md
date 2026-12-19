@@ -10,14 +10,14 @@
 | Req ID | Requirement (short) | Priority | Status | Source | Use case(s) | Design ref | Plan ref | Test ref |
 | :----- | :------------------ | :------- | :----- | :----- | :----------- | :--------- | :------- | :------- |
 | FR-FILE-001 | PST-Datei auswählen → Laden beginnt, Ordnerstruktur wird gezeigt | Must | Active | Stakeholderinterview (Phase 1/2) | UC-001 | ADR-002, features/FEAT-001-pst-open/technical-design.md, features/FEAT-001-pst-open/ui-design.md | FEAT-001 | _TBD_ |
-| FR-FILE-002 | Indexierung im Hintergrund mit Fortschrittsanzeige, Ordner sofort sichtbar | Must | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-004 | FEAT-003 | _TBD_ |
+| FR-FILE-002 | Indexierung im Hintergrund mit Fortschrittsanzeige, Ordner sofort sichtbar | Must | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-004 | FEAT-003 | FEAT-003 local run 2026-12-19: index_worker.rs `the_tree_is_in_the_store_at_the_first_poll` + e2e_journey.cpp `midIndexPaintsAPartialInfoStrip` (CI/Windows deferred, DEF-001) |
 | FR-FILE-003 | Keine/strukturell unlesbare PST → klare Fehlermeldung, kein Crash | Must | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-002, features/FEAT-001-pst-open/technical-design.md, features/FEAT-001-pst-open/ui-design.md | FEAT-001 | _TBD_ |
 | FR-FILE-004 | Verschlüsselte/passwortgeschützte PST → Unsupported-Meldung | Should | Active | Stakeholderinterview (TBD-003) | UC-001 | ADR-002, features/FEAT-002-open-error-paths/technical-design.md, features/FEAT-002-open-error-paths/ui-design.md | FEAT-002 | _TBD_ |
 | FR-FILE-005 | Truncierte/beschädigte PST → recoverbarer Teil wird gezeigt und markiert | Should | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-002, features/FEAT-002-open-error-paths/technical-design.md, features/FEAT-002-open-error-paths/ui-design.md | FEAT-002 | _TBD_ |
 | FR-FILE-006 | Geöffnete PST wird nie geschrieben oder verändert | Must | Active | Goal G3 / Read-only-Entscheidung | UC-001, UC-003, UC-005 | ADR-002, features/FEAT-001-pst-open/technical-design.md, features/FEAT-001-pst-open/ui-design.md | FEAT-001 | _TBD_ |
-| FR-FILE-007 | Neue Datei geöffnet → aktuelle Datei wird geschlossen (nur eine PST offen) | Must | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-004 | FEAT-003 | _TBD_ |
+| FR-FILE-007 | Neue Datei geöffnet → aktuelle Datei wird geschlossen (nur eine PST offen) | Must | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-004 | FEAT-003 | FEAT-003 local run 2026-12-19: open/mod.rs handle registry (`open_close_never_leaves_two_live_handles`) + test_open_controller.cpp `swapFunnelClearsModelBeforeNewTree` + e2e_journey.cpp `swapClearsModelBeforeNewTree` |
 | FR-FILE-008 | Datei nicht zugreifbar → Fehlermeldung mit Ursache | Must | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-002, features/FEAT-002-open-error-paths/technical-design.md, features/FEAT-002-open-error-paths/ui-design.md | FEAT-002 | _TBD_ |
-| FR-FILE-009 | Laden abbrechen → Indexierung stoppen, Ressourcen freigeben | Should | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-004 | FEAT-003 | _TBD_ |
+| FR-FILE-009 | Laden abbrechen → Indexierung stoppen, Ressourcen freigeben | Should | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-004 | FEAT-003 | FEAT-003 local run 2026-12-19: index_worker.rs `abort_between_chunks_freezes_progress_and_keeps_committed_rows` + `cancelling_through_the_handle_freezes_progress_at_the_store_state` + e2e_journey.cpp `abortButtonFreezesStripAndWarns` |
 
 ## Functional requirements — Ordner- & Mail-Browsing
 
@@ -26,11 +26,11 @@
 | FR-BROW-001 | Ordnerbaum mit verschachtelten Ordnern und Mailzählern | Must | Active | Stakeholderinterview (Phase 1) | UC-001 | ADR-003, features/FEAT-001-pst-open/technical-design.md, features/FEAT-001-pst-open/ui-design.md | FEAT-001 | _TBD_ |
 | FR-BROW-002 | Mailliste: Absender, Betreff, Datum, Lesestatus, Anhang-Indikator | Must | Active | Stakeholderinterview (Phase 1) | UC-001, UC-004 | ADR-003 | FEAT-004 | _TBD_ |
 | FR-BROW-003 | Sortierung nach Datum/Absender/Betreff, auf- oder absteigend | Must | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-003 | FEAT-004 | _TBD_ |
-| FR-BROW-004 | Listen und Zähler wachsen während der Indexierung sichtbar | Must | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-003, ADR-004 | FEAT-003 | _TBD_ |
+| FR-BROW-004 | Listen und Zähler wachsen während der Indexierung sichtbar | Must | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-003, ADR-004 | FEAT-003 | FEAT-003 local run 2026-12-19: index_worker.rs `progress_counts_only_increase` + test_open_controller.cpp `snapshotPatchesCountsInPlaceWithoutRebuild` + e2e_journey.cpp `midIndexPaintsAPartialInfoStrip` |
 | FR-BROW-005 | Ordner > 100 Mails → schrittweises Nachladen | Must | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-003 | FEAT-004 | _TBD_ |
 | FR-BROW-006 | Leerer Ordner → Empty-State-Meldung statt leerer Fläche | Must | Active | Stakeholderinterview (Phase 2) | UC-001 | _TBD_ | FEAT-004 | _TBD_ |
 | FR-BROW-007 | Keine gültige Ordnerstruktur → Empty-/Fehlerzustand | Must | Active | Stakeholderinterview (Phase 2) | UC-001 | features/FEAT-002-open-error-paths/technical-design.md, features/FEAT-002-open-error-paths/ui-design.md | FEAT-002 | _TBD_ |
-| FR-BROW-008 | Datei geschlossen/ersetzt → Baum und Listen geleert | Should | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-004 | FEAT-003 | _TBD_ |
+| FR-BROW-008 | Datei geschlossen/ersetzt → Baum und Listen geleert | Should | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-004 | FEAT-003 | FEAT-003 local run 2026-12-19: folder_store.rs `purge_cascades_to_mails_and_spares_the_other_key` + e2e_journey.cpp `swapClearsModelBeforeNewTree` |
 
 ## Functional requirements — E-Mail-Ansicht
 
@@ -105,8 +105,8 @@
 | Req ID | Requirement (short) | Priority | Status | Source | Use case(s) | Design ref | Plan ref | Test ref |
 | :----- | :------------------ | :------- | :----- | :----- | :----------- | :--------- | :------- | :------- |
 | NFR-PERF-001 | Erste Ordneransicht ≤ 5 s bei PST bis 5 GB | Must | Active | Goal G1, TBD-004 | UC-001 | ADR-002, ADR-003, ADR-004, features/FEAT-001-pst-open/technical-design.md | FEAT-001 | _TBD_ |
-| NFR-PERF-002 | Indexierung ≤ 1 min pro GB | Must | Active | Goal G1 | UC-001 | ADR-002, ADR-004 | FEAT-003 | _TBD_ |
-| NFR-PERF-003 | Indexierung ≤ 1 GB zusätzlicher RAM | Must | Active | Goal G1 | UC-001 | ADR-003, ADR-004, ADR-005 | FEAT-003 | _TBD_ |
+| NFR-PERF-002 | Indexierung ≤ 1 min pro GB | Must | Active | Goal G1 | UC-001 | ADR-002, ADR-004 | FEAT-003 | FEAT-003 perf-measurement.md (local, 2026-12-19): 1.02 GiB indexed in ≈ 0.25 s; 2 000 chunk commits in ≈ 0.5 s. CI-target runs pending (DEF-001) |
+| NFR-PERF-003 | Indexierung ≤ 1 GB zusätzlicher RAM | Must | Active | Goal G1 | UC-001 | ADR-003, ADR-004, ADR-005 | FEAT-003 | FEAT-003 perf-measurement.md (local, 2026-12-19): ≈ 6 MB extra peak RSS while indexing huge.pst; bodies never read (records.rs). CI-target runs pending (DEF-001) |
 | NFR-PERF-004 | Detailansicht einer indizierten Mail ≤ 1 s | Should | Active | Goal G1 | UC-002 | ADR-003 | FEAT-005 | _TBD_ |
 | NFR-PERF-005 | Suche über ≤ 100.000 Mails ≤ 2 s | Should | Active | Goal G1 | UC-004 | ADR-003 | FEAT-011 | _TBD_ |
 | NFR-SEC-001 | Keine ausgehenden Netzwerkverbindungen im Normalbetrieb | Must | Active | Goal G3 | UC-006 | ADR-001, ADR-005, ADR-007 | Foundations | _TBD_ |
