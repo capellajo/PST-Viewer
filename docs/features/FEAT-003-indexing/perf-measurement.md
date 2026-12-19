@@ -14,7 +14,7 @@
 | `mails.pst` | t = 203–260 ms | 250 | 3 | 75 636–76 008 kB | 0.30–0.37 s |
 | `huge.pst` (1.02 GiB, 6 reps) | t = 207–260 ms | 10 000 | 100 | 77 392–78 960 kB | 0.31–0.37 s |
 | `bulk.pst` (200 000 records, 6 reps) | t = 519–723 ms | 200 000 | 2 000 | 77 344–78 204 kB | 0.73–0.94 s |
-| `garbage.bin` (error path, no index) | — (the worker never runs) | — | — | 72 440–72 464 kB | 5.00 s — the hold, not indexing: there is no terminal index state to quit on |
+| `garbage.bin` (error path, no index) | — (the worker never runs) | — | — | 72 440–72 464 kB | 4.99–5.34 s — the 5 000 ms hold, not indexing: there is no terminal index state to quit on |
 
 **AC-06 (NFR-PERF-002, ≤ 1 min per GiB):** indexing the 1.02 GiB `huge.pst` completes in **0.207–0.260 s** after open — roughly **230–290×** inside the bound. Chunk-commit throughput is measured separately on the 200 000-record fixture: 2 000 transactions of 100 rows each commit within 519–723 ms, i.e. ~2 770–3 850 chunk commits per second. The §3.4 open record reports `elapsed_ms=0` for both files, because the bounded walk (≤ 2 MiB read, §5.1) never touches the rest of the file.
 
