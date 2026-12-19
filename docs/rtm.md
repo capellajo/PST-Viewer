@@ -30,7 +30,7 @@
 | FR-BROW-005 | Ordner > 100 Mails → schrittweises Nachladen | Must | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-003 | FEAT-004 | _TBD_ |
 | FR-BROW-006 | Leerer Ordner → Empty-State-Meldung statt leerer Fläche | Must | Active | Stakeholderinterview (Phase 2) | UC-001 | _TBD_ | FEAT-004 | _TBD_ |
 | FR-BROW-007 | Keine gültige Ordnerstruktur → Empty-/Fehlerzustand | Must | Active | Stakeholderinterview (Phase 2) | UC-001 | features/FEAT-002-open-error-paths/technical-design.md, features/FEAT-002-open-error-paths/ui-design.md | FEAT-002 | _TBD_ |
-| FR-BROW-008 | Datei geschlossen/ersetzt → Baum und Listen geleert | Should | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-004 | FEAT-003 | FEAT-003 local run 2026-12-19: folder_store.rs `purge_cascades_to_mails_and_spares_the_other_key` + e2e_journey.cpp `swapClearsModelBeforeNewTree` |
+| FR-BROW-008 | Datei geschlossen/ersetzt → Baum und Listen geleert | Should | Active | Stakeholderinterview (Phase 2) | UC-001 | ADR-004 | FEAT-003 | FEAT-003 local run 2026-12-19: folder_store.rs `purge_cascades_to_mails_and_spares_the_other_key` + e2e_journey.cpp `swapClearsModelBeforeNewTree` (the E2E proves the ordered clear-then-load sequence; the zero-row interval itself is pinned by `test_open_controller.cpp` `swapFunnelClearsModelBeforeNewTree` recording row counts `[old, 0, new]` — see tasks.md T7) |
 
 ## Functional requirements — E-Mail-Ansicht
 
