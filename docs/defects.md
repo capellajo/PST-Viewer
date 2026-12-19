@@ -20,3 +20,33 @@ never declared passed.
   acceptance verification). When runners exist, AC-11/AC-12-CI must be run
   before FEAT-001 can be declared acceptance-done.
 - **Owner:** project infrastructure, not feature-implementation.
+## DEF-002 — AC-03's "fd count" sub-claim not measured for FEAT-003
+- **Criterion:** AC-03 (FR-FILE-009) — "`pst_index_cancel` → `progress.aborted == 1` within
+  one poll cadence; `progress.mails_indexed` frozen afterwards; the worker thread has exited
+  (file handle released — **demonstrated by worker exit + fd count**); partial rows queryable."
+- **Status:** Partially unmet. Worker exit (join in `open::close`, `src/open/mod.rs:253-277`),
+  frozen counters and queryable partial rows are demonstrated — `abort_between_chunks_freezes_progress_and_keeps_committed_rows`,
+  `cancelling_through_the_handle_freezes_progress_at_the_store_state`, and the E2E abort journey
+  (`abortButtonFreezesStripAndWarns`, frozen at 103 400/104 500/107 200 of 200 000). The **fd count**
+  half is not: no test anywhere counts descriptors, and `open_read_only`'s exclusive lock is a probe
+  released immediately (`src/open/read.rs:48`), so `HandleState._file`'s drop at close is proven only
+  indirectly, by the reopen path succeeding after close.
+- **Disposition:** the wording in §6 stays as designed; acceptance verification should either add an
+  fd-count assertion (unix-gated, like the existing `#[cfg(unix)]` lock probes in `src/open/read.rs`)
+  or restate the criterion as "handle released".
+- **Owner:** acceptance verification (the test artifact, not the implementation).
+
+## DEF-003 — intermittent `index_worker` failure under load, root cause unisolated (FEAT-003)
+- **Criterion:** NFR-MNT-001 (test reliability) and the T8 done-when "all suites re-run green".
+- **Status:** One failure in 30 stress runs of `cargo test --test index_worker` with a competing
+  CPU load: `abort_between_chunks_freezes_progress_and_keeps_committed_rows` panicked at
+  `tests/index_worker.rs:230` with `ProgressSnapshot { mails_indexed: 0, mail_estimate: 250,
+  done: false, aborted: false, failed: true }` — the worker reported a store failure before the
+  first chunk committed. Not reproduced in 25 targeted runs, 20 runs with `--test-threads=1`,
+  8 full-suite runs, or any of the snapshots recorded in FEAT-003 tasks.md (all 70 passed / 0 failed).
+  The worker swallows the store error into the `failed` flag (`src/index/worker.rs`), so the current
+  suite cannot name the error.
+- **Disposition:** recorded, not hidden. No assertion was weakened or skipped. Characterising it
+  requires CI runners (DEF-001); a bounded three-attempt investigation on the local machine did not
+  reproduce it.
+- **Owner:** acceptance verification / project infrastructure.
