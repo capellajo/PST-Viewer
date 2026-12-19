@@ -43,7 +43,8 @@ never declared passed.
   `tests/index_worker.rs:230` with `ProgressSnapshot { mails_indexed: 0, mail_estimate: 250,
   done: false, aborted: false, failed: true }` — the worker reported a store failure before the
   first chunk committed. Not reproduced in 25 targeted runs, 20 runs with `--test-threads=1`,
-  8 full-suite runs, or any of the snapshots recorded in FEAT-003 tasks.md (all 70 passed / 0 failed).
+  8 full-suite runs, a further 10 stressed runs taken on 2026-12-19 while FEAT-003 was being closed
+  (0 failures), or any of the snapshots recorded in FEAT-003 tasks.md (all 70 passed / 0 failed).
   The worker swallows the store error into the `failed` flag (`src/index/worker.rs`), so the current
   suite cannot name the error.
 - **Disposition:** recorded, not hidden. No assertion was weakened or skipped. Characterising it
