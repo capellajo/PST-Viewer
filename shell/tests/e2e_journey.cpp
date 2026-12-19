@@ -442,8 +442,8 @@ class E2eJourney : public QObject {
      * physically unobservable for it through the real binary. Its journey
      * therefore proves the *done* terminal pixels. The partial-bar proof comes
      * from bulk.pst (200 000 records): it is the smallest fixture whose worker
-     * survives more than one 250 ms poll — measured terminal at t≈500 ms,
-     * while huge.pst's 10 000 records finish inside a single poll (t≈242 ms). */
+     * survives more than one 250 ms poll — measured terminal at t = 519–723 ms over six clean reps,
+     * while huge.pst's 10 000 records finish inside a single poll (t = 207–260 ms). */
     void ensureMailsRun() {
         if (mailsDone_.wallMs < 0) {
             QTemporaryDir dir;
