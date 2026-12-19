@@ -24,7 +24,7 @@
 
 **Observation on observability (recorded, not a contract change):** with the 250 ms poll cadence (D-114), a mid-index strip is physically paintable only when indexing spans more than one poll. `mails.pst` (250 records) and `huge.pst` (10 000 records) both reach `done` at the first poll (t = 203–260 ms), so the E2E partial-bar journey uses `bulk.pst`, whose 500–723 ms indexing window gives several determinate partial states. This is why `gen-fixtures --bulk` exists.
 
-**Caveats:** all figures are local (DEF-001 — no CI runners, no Windows machine); peak RSS is the whole-process high-water mark, so "extra" is the fixture peak minus the baseline peak. Reps were run back-to-back on an idle machine; the trace timestamps are steady-clock relative to the observer start, which is a few milliseconds after the open.
+**Caveats:** all figures are local (DEF-001 — no CI runners, no Windows machine); peak RSS is the whole-process high-water mark, so "extra" is the fixture peak minus the baseline peak. The baseline is measured with a 0 ms hold; a baseline run that keeps the window open for the full 5 000 ms hold reads 71 200–71 636 kB instead of 70 500–70 904 kB, so the hold itself moves peak RSS by ~0.7 MB — using the same hold for both sides would shrink the AC-07 delta by that amount and change nothing about the verdict. Reps were run back-to-back on an idle machine; the trace timestamps are steady-clock relative to the observer start, which is a few milliseconds after the open.
 
 **Spread note:** run-to-run timing varies (0.207–0.260 s for `huge.pst`, 0.519–0.723 s for `bulk.pst`). The verdict is unaffected because the margin to the bound is hundreds-fold; every figure above came from a run that exited 0 on its own.
 
