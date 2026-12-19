@@ -105,8 +105,8 @@
 | Req ID | Requirement (short) | Priority | Status | Source | Use case(s) | Design ref | Plan ref | Test ref |
 | :----- | :------------------ | :------- | :----- | :----- | :----------- | :--------- | :------- | :------- |
 | NFR-PERF-001 | Erste Ordneransicht ≤ 5 s bei PST bis 5 GB | Must | Active | Goal G1, TBD-004 | UC-001 | ADR-002, ADR-003, ADR-004, features/FEAT-001-pst-open/technical-design.md | FEAT-001 | _TBD_ |
-| NFR-PERF-002 | Indexierung ≤ 1 min pro GB | Must | Active | Goal G1 | UC-001 | ADR-002, ADR-004 | FEAT-003 | FEAT-003 perf-measurement.md (local, 2026-12-19, 9 reps): 1.02 GiB indexed in 0.207–0.260 s; 2 000 chunk commits in 0.500–0.723 s. CI-target runs pending (DEF-001) |
-| NFR-PERF-003 | Indexierung ≤ 1 GB zusätzlicher RAM | Must | Active | Goal G1 | UC-001 | ADR-003, ADR-004, ADR-005 | FEAT-003 | FEAT-003 perf-measurement.md (local, 2026-12-19, 9 reps): 6.8–8.5 MB extra peak RSS while indexing huge.pst; bodies never read (records.rs). CI-target runs pending (DEF-001) |
+| NFR-PERF-002 | Indexierung ≤ 1 min pro GB | Must | Active | Goal G1 | UC-001 | ADR-002, ADR-004 | FEAT-003 | FEAT-003 perf-measurement.md (local, 2026-12-19, 6 clean reps): 1.02 GiB indexed in 0.207–0.260 s; 2 000 chunk commits in 0.519–0.723 s. CI-target runs pending (DEF-001) |
+| NFR-PERF-003 | Indexierung ≤ 1 GB zusätzlicher RAM | Must | Active | Goal G1 | UC-001 | ADR-003, ADR-004, ADR-005 | FEAT-003 | FEAT-003 perf-measurement.md (local, 2026-12-19, 6 clean reps): 6.5–8.5 MB extra peak RSS while indexing huge.pst; bodies never read (records.rs). CI-target runs pending (DEF-001) |
 | NFR-PERF-004 | Detailansicht einer indizierten Mail ≤ 1 s | Should | Active | Goal G1 | UC-002 | ADR-003 | FEAT-005 | _TBD_ |
 | NFR-PERF-005 | Suche über ≤ 100.000 Mails ≤ 2 s | Should | Active | Goal G1 | UC-004 | ADR-003 | FEAT-011 | _TBD_ |
 | NFR-SEC-001 | Keine ausgehenden Netzwerkverbindungen im Normalbetrieb | Must | Active | Goal G3 | UC-006 | ADR-001, ADR-005, ADR-007 | Foundations | _TBD_ |
