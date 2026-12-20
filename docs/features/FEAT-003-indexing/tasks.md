@@ -146,5 +146,14 @@ Order is dependency order: schema → fixtures → record enumeration → worker
       No test asserts it; the suite only asserts that `--color-focus` is absent from the QSS by design
       (`test_token_rendering.cpp:154-158`). Fixing it needs a painted focus ring (like the delegate), which
       is outside T6's scope and would change a component the design has not specified for this control.
+    - *Keyboard activation of „Abbrechen" demonstrated by probe, not by a test:* three runs of a
+      probe that builds the real `ShellWindow` (linked against `target/release/libpstcore.a`) and
+      opens `bulk.pst` showed `index-cancel` reachable: `focusPolicy` is Qt's StrongFocus (11),
+      `setFocus()` makes `hasFocus()` true, and a `Space` key event on the focused button drives
+      `aborted=1` with the button hidden on the very next poll (indexed frozen at 2 300–2 500 of
+      200 000 in the three reps). So ui-design U-014's "keyboard-reachable" claim is real, but no
+      test in the suite exercises it — the abort journeys reach the button only through
+      `PST_E2E_ABORT_ON_LIVE`, which clicks it programmatically inside the binary. Recorded as a
+      coverage gap rather than a defect: the behavior works, the suite does not pin it.
     - *§8 open items still honest:* `huge.pst`'s padding nodes are unreachable (perf doc says so outright); DEF-001 (no CI runners) bounds every "measured locally" claim; no Windows/Outlook behaviour is asserted anywhere. Three criteria are written into `docs/defects.md` instead of declared green: DEF-002 (AC-03's fd-count half has no descriptor-count measurement anywhere — release is proven only by the reopen path) and DEF-003 (one `index_worker` abort test failed once in 30 load-stressed runs, unreproduced in the 73 further attempts logged in `docs/defects.md` (25 targeted, 20 serial, 8 full-suite, 10 stressed on 2026-12-19, 10 at HEAD on 2026-12-20); the worker swallows the store error into `failed`, so the suite cannot name the cause), and DEF-004 (design.md §5 rule 2's focus ring is not realised for the Abbrechen button: no `:focus` rule in the generated sheet, 0 pixels change on `setFocus()` in the real window). No TODO/WIP/FIXME markers in `src/`, `shell/`, `binding/`, or this file.
   - **Cites:** all traced FRs; NFR-MNT-001, NFR-PERF-002, NFR-PERF-003, ADR-008.
