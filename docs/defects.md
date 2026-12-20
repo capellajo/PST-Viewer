@@ -60,7 +60,7 @@ never declared passed.
 - **Measured (2026-12-20, HEAD, offscreen, light theme):** the generated sheet from
   `theme.cpp::buildQss` contains **no `:focus` rule anywhere**; `focusPolicy` is Qt's
   `StrongFocus` (11). Driving `setFocus()` on the button inside the real `ShellWindow`
-  (probe linked against `target/release/libpstcore.a`) changed **0 of the window's pixels**,
+  (probe linked against `target/release/libpstcore.a`) changed **0 of the window's pixels** (the button measures 61 x 44 px),
   while focusing and selecting the first tree node changed 9 299 pixels — the tree ring is
   painted by `shell/src/folder_tree_delegate.cpp:66`, the button has no equivalent.
   `test_token_rendering.cpp:154-158` records that `--color-focus` deliberately does not appear
