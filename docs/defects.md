@@ -27,7 +27,7 @@ never declared passed.
 - **Status:** Partially unmet. Worker exit (join in `open::close`, `src/open/mod.rs:253-277`),
   frozen counters and queryable partial rows are demonstrated — `abort_between_chunks_freezes_progress_and_keeps_committed_rows`,
   `cancelling_through_the_handle_freezes_progress_at_the_store_state`, and the E2E abort journey
-  (`abortButtonFreezesStripAndWarns`, and the kept abort traces showing `aborted=1` at t = 488/537/520 ms with 106 200/108 700/118 200 of the 200 000 estimate). The **fd count**
+  (`abortButtonFreezesStripAndWarns`, and the six abort traces kept from HEAD on 2026-12-20 showing `aborted=1` first observed at t = 445/467/484/485/528/540 ms (press-to-observe delta 199-300 ms) with 93 200-107 100 of the 200 000 estimate committed at that tick). The **fd count**
   half is not: no test anywhere counts descriptors, and `open_read_only`'s exclusive lock is a probe
   released immediately (`src/open/read.rs:48`), so `HandleState._file`'s drop at close is proven only
   indirectly, by the reopen path succeeding after close.
