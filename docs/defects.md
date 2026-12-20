@@ -52,3 +52,22 @@ never declared passed.
   requires CI runners (DEF-001); a bounded three-attempt investigation on the local machine did not
   reproduce it.
 - **Owner:** acceptance verification / project infrastructure.
+
+## DEF-004 — design.md §5 rule 2's focus ring is not realised for „Abbrechen" (FEAT-003)
+- **Criterion:** design.md §5 rule 2 — "every focusable element has a visible 2 px
+  `--color-focus` ring with offset". The `#index-cancel` button introduced by FEAT-003 T6 is
+  focusable but shows no focus indication.
+- **Measured (2026-12-20, HEAD, offscreen, light theme):** the generated sheet from
+  `theme.cpp::buildQss` contains **no `:focus` rule anywhere**; `focusPolicy` is Qt's
+  `StrongFocus` (11). Driving `setFocus()` on the button inside the real `ShellWindow`
+  (probe linked against `target/release/libpstcore.a`) changed **0 of the window's pixels**,
+  while focusing and selecting the first tree node changed 9 299 pixels — the tree ring is
+  painted by `shell/src/folder_tree_delegate.cpp:66`, the button has no equivalent.
+  `test_token_rendering.cpp:154-158` records that `--color-focus` deliberately does not appear
+  in the QSS (QSS cannot express a ring), so the ring must be painted; nothing paints it here.
+- **Status:** Unmet, recorded not fixed. Restoring the ring needs a painted focus state for the
+  control (the delegate pattern already in the tree), which is a component the design has not
+  specified for this button — design.md §9 gap 3 explicitly defers the QSS mapping to a
+  per-component design pass. Implementation should not invent that component.
+- **Owner:** design system / detailed-design (component spec), then implementation; acceptance
+  verification can re-check it once a focus state is specified.
