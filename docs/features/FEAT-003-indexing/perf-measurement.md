@@ -9,7 +9,7 @@
 
 | Fixture | Indexing finished at | Records committed | Chunk commits | Peak RSS range | Process wall time |
 |---|---|---|---|---|---|
-| baseline, no fixture (6 reps, 2026-12-20) | — (no worker ever starts) | — | — | 71 156–72 176 kB | 0.39–0.40 s (the 300 ms seam hold, not work) |
+| baseline, no fixture (6 reps, 2026-12-20, 0 ms hold) | — (no worker ever starts) | — | — | 70 756–71 756 kB | 0.09 s (process startup only) |
 | `nested.pst` (tree only, 3 reps, 2026-12-20) | t = 208–254 ms | 0 — the estimate is 19 (the sum of NPTR mail counts, `src/open/mod.rs:149`), but the fixture has no item-table reference, so the worker commits nothing (`mail_less_fixtures_expose_no_table`) | 0 | 75 512–75 580 kB | 0.34–0.35 s |
 | `mails.pst` (3 reps, 2026-12-20) | t = 239–240 ms | 250 | 3 | 75 644–77 308 kB | 0.35–0.38 s |
 | `huge.pst` (1.02 GiB, 6 reps, 2026-12-20) | t = 239–240 ms (all six reps: 239 or 240 ms) | 10 000 | 100 | 77 028–78 284 kB | 0.34–0.35 s |
@@ -18,7 +18,7 @@
 
 **AC-06 (NFR-PERF-002, ≤ 1 min per GiB):** indexing the 1.02 GiB `huge.pst` completes in **0.239–0.240 s** after open — **255–256×** inside the bound (the bound for 1.02 GiB is 61.2 s). Chunk-commit throughput is measured separately on the 200 000-record fixture: 2 000 transactions of 100 rows each commit within 514–712 ms (five reps 514–535 ms, one 712 ms outlier), i.e. 2 809–3 891 chunk commits per second. The §3.4 open record reports `elapsed_ms=0` for both files, because the bounded walk (≤ 2 MiB read, §5.1) never touches the rest of the file.
 
-**AC-07 (NFR-PERF-003, ≤ 1 GB extra RAM):** peak RSS while indexing `huge.pst` runs 77.03–78.28 MB (6 reps) against a 71.16–72.18 MB baseline (6 reps, all taken at HEAD on 2026-12-20) — **4.74–6.96 MB extra** (the spread is the cross of the two measured ranges), two orders of magnitude below the ceiling. The 1 GiB file is never mapped: reads are bounded `read_at` slices (≤ 64 KiB per chunk, D-109/D-116), and mail bodies are never fetched — `open/records.rs` records `body_offset`/`body_length` only, pinned by `bodies_are_never_read_only_offsets_are_recorded`. The worker's in-flight buffer is one 100-record chunk (10 400 bytes) at a time; progress counters live in the handle registry as atomics (D-112), not in SQLite.
+**AC-07 (NFR-PERF-003, ≤ 1 GB extra RAM):** peak RSS while indexing `huge.pst` runs 77.03–78.28 MB (6 reps) against a 70.76–71.76 MB baseline (6 reps, 0 ms hold, all taken at HEAD on 2026-12-20) — **5.15–7.35 MB extra** (the spread is the cross of the two measured ranges), two orders of magnitude below the ceiling. The 1 GiB file is never mapped: reads are bounded `read_at` slices (≤ 64 KiB per chunk, D-109/D-116), and mail bodies are never fetched — `open/records.rs` records `body_offset`/`body_length` only, pinned by `bodies_are_never_read_only_offsets_are_recorded`. The worker's in-flight buffer is one 100-record chunk (10 400 bytes) at a time; progress counters live in the handle registry as atomics (D-112), not in SQLite.
 
 **Honesty about the fixture (technical-design §8):** `huge.pst`'s padding region contains no reachable NAFR nodes, so its item table holds only 10 000 records (verified: the trace reports `estimate=10000`, `indexed=10000`). AC-06 therefore measures the *file-size* side of the criterion on a genuinely >1 GiB file and the *record-throughput* side on `bulk.pst`. Both are far inside the bounds, so the conclusion does not depend on that split — but the split is real and is not hidden.
 
