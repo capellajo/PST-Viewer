@@ -147,6 +147,9 @@ public:
     ShellWindowProbe(OpenController& controller, const Tokens& tokens, ThemeRole role)
         : ShellWindow(controller, tokens, role) {}
     void simulateDrop(QDropEvent* event) { dropEvent(event); }
+    /* QWidget::focusNextPrevChild is protected; the tab-order assertion in
+     * cancelButtonIsKeyboardReachableAndAborts needs to walk the chain. */
+    bool focusNext() { return focusNextPrevChild(true); }
 };
 
 }  // namespace
@@ -174,6 +177,7 @@ private slots:
     void progressStripPaintsLiveThenGoesTerminal();
     void indeterminateBarWhenEstimateIsZero();
     void abortHidesStripAndKeepsTheTree();
+    void cancelButtonIsKeyboardReachableAndAborts();
     void swapFunnelClearsModelBeforeNewTree();
     void snapshotPatchesCountsInPlaceWithoutRebuild();
 };
@@ -729,6 +733,76 @@ void TestOpenController::abortHidesStripAndKeepsTheTree() {
     QCOMPARE(window.statusName(), QStringLiteral("status-warning"));
     QCOMPARE(controller.model().totalFolderCount(), 4u);  /* D-113: tree untouched */
     QVERIFY(window.treeVisible());
+
+    unsetenv("PST_INDEX_DB");
+}
+
+void TestOpenController::cancelButtonIsKeyboardReachableAndAborts() {
+    /* U-014: "Keyboard-reachable" — the abort control must answer the keyboard,
+     * not only a programmatic click. T8 recorded this as demonstrated by a
+     * probe but unpinned; this case pins it (AC-03, FR-FILE-009). */
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    setenv("PST_INDEX_DB", (dir.path() + "/index.db").toUtf8().constData(), 1);
+
+    OpenController controller((dir.path() + "/open.log").toStdString());
+    Tokens tokens;
+    QVERIFY(Tokens::load(QStringLiteral(TOKENS_PATH), tokens));
+    applyTheme(qApp, tokens, ThemeRole::Light);
+    ShellWindowProbe window(controller, tokens, ThemeRole::Light);
+    window.show();
+
+    /* bulk.pst (200 000 records / 2 000 chunks) keeps the worker live for about
+     * four poll intervals; huge.pst finishes inside the first synchronous poll,
+     * so the button would already be gone before the key event arrives. */
+    QVERIFY(controller.openPst(fixture("bulk.pst")).ok);
+    QVERIFY(controller.indexState().live);
+
+    QPushButton* cancel = window.findChild<QPushButton*>(QStringLiteral("index-cancel"));
+    QVERIFY(cancel != nullptr);
+    QVERIFY(cancel->isVisible());
+    /* Keyboard reachability requires a focusable control: Qt's QPushButton
+     * default is StrongFocus; pinned so a future restyle cannot silently drop
+     * the keyboard route while the mouse route still passes. */
+    QCOMPARE(cancel->focusPolicy(), Qt::StrongFocus);
+
+    /* The control is reachable through the window's own focus chain, not only
+     * by calling setFocus() on it directly (U-014: "in toolbar/tab order"). */
+    window.treeView()->setFocus();
+    bool reachedByTab = false;
+    for (int hop = 0; hop < 12 && !reachedByTab; ++hop) {
+        if (window.focusNext()) {
+            reachedByTab = window.focusWidget() == cancel;
+        } else {
+            break;
+        }
+    }
+    QVERIFY2(reachedByTab, "the Abbrechen button is not in the window's tab order");
+
+    /* Qt grants focus through the event loop: setFocus() alone leaves
+     * hasFocus() false until the loop turns, so the assertion runs after one
+     * qWait — the same ordering a real key press has. */
+    cancel->setFocus();
+    QTest::qWait(50);
+    QVERIFY(cancel->hasFocus());
+    const uint32_t indexedBefore = controller.indexState().indexed;
+    QTest::keyClick(cancel, Qt::Key_Space);
+
+    for (int spin = 0; spin < 40 && !controller.indexState().aborted; ++spin) {
+        QTest::qWait(25);
+    }
+    QVERIFY2(controller.indexState().aborted,
+             "Space on the focused Abbrechen button must reach pst_index_cancel");
+    const uint32_t frozen = controller.indexState().indexed;
+    QVERIFY(frozen >= indexedBefore);
+
+    QTest::qWait(OpenController::pollIntervalMs());
+    QCOMPARE(controller.indexState().indexed, frozen);  /* AC-03: frozen, not growing */
+    QVERIFY(!window.progressVisible());
+    QVERIFY(!window.cancelVisible());
+    QVERIFY(window.statusText().contains(QString::fromStdString(messages::indexingAborted())));
+    QCOMPARE(window.statusName(), QStringLiteral("status-warning"));
+    QVERIFY(window.treeVisible());  /* D-113: the partial tree survives the abort */
 
     unsetenv("PST_INDEX_DB");
 }
