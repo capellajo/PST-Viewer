@@ -3,18 +3,18 @@
 **Reference hardware:** Intel Core Ultra 7 270K Plus, 24 CPUs, 60 GiB RAM, Linux 7.0.0-48-generic (same machine as the FEAT-001 measurement).
 **Fixtures:** `tests/fixtures/huge.pst` — 1 073 745 920 bytes (≈ 1.02 GiB), the >1 GiB variant of §5.1; `tests/fixtures/bulk.pst` — 27 201 184 bytes, 200 000 records in the NAFR item table (2 000 chunks), added in this feature precisely because the chunk cadence is otherwise unobservable (see the caveat at the end).
 
-**Method (run, not asserted):** the real `pstshell` through the automation seam (`PST_DATA_DIR`, fixture as `argv[1]`, `PST_E2E_SHOT` + `PST_E2E_SHOT_TERMINAL` + a 5 000 ms hold), peak RSS from `/usr/bin/time -v` (`Maximum resident set size`), indexing elapsed from the env-gated state trace (`PST_E2E_TRACE`) as the first tick reporting `done=1` — i.e. open → last chunk committed, including Qt startup and first paint. Six clean reps each for `huge.pst`, `bulk.pst` and the no-fixture baseline, all taken at HEAD on 2026-12-20; three reps for every other row. The no-fixture baseline is the same binary opened with no fixture and a 0 ms hold, so its wall time is pure process startup.
+**Method (run, not asserted):** the real `pstshell` through the automation seam (`PST_DATA_DIR`, fixture as `argv[1]`, `PST_E2E_SHOT` + `PST_E2E_SHOT_TERMINAL` + a 5 000 ms hold), peak RSS from `/usr/bin/time -v` (`Maximum resident set size`), indexing elapsed from the env-gated state trace (`PST_E2E_TRACE`) as the first tick reporting `done=1` — i.e. open → last chunk committed, including Qt startup and first paint. Six clean reps each for `huge.pst`, `bulk.pst` and the no-fixture baseline, three for `nested.pst`, `mails.pst` and `garbage.bin` — every row re-measured at HEAD on 2026-12-20. The no-fixture baseline is the same binary opened with no fixture and a 0 ms hold, so its wall time is pure process startup.
 
 **Numbers (every run below exited 0 on its own; ranges are the spread over the repetitions actually run):**
 
 | Fixture | Indexing finished at | Records committed | Chunk commits | Peak RSS range | Process wall time |
 |---|---|---|---|---|---|
 | baseline, no fixture (6 reps, 2026-12-20) | — (no worker ever starts) | — | — | 70 716–71 188 kB | 0.07–0.09 s |
-| `nested.pst` (tree only) | t = 207–240 ms | 0 — the estimate is 19 (the sum of NPTR mail counts, `src/open/mod.rs:149`), but the fixture has no item-table reference, so the worker commits nothing (`mail_less_fixtures_expose_no_table`) | 0 | 75 120–76 188 kB | 0.31–0.34 s |
-| `mails.pst` | t = 203–260 ms | 250 | 3 | 75 636–76 008 kB | 0.30–0.37 s |
+| `nested.pst` (tree only, 3 reps, 2026-12-20) | t = 208–254 ms | 0 — the estimate is 19 (the sum of NPTR mail counts, `src/open/mod.rs:149`), but the fixture has no item-table reference, so the worker commits nothing (`mail_less_fixtures_expose_no_table`) | 0 | 75 512–75 580 kB | 0.31–0.34 s |
+| `mails.pst` (3 reps, 2026-12-20) | t = 239–240 ms | 250 | 3 | 75 644–77 308 kB | 0.30–0.37 s |
 | `huge.pst` (1.02 GiB, 6 reps, 2026-12-20) | t = 239–260 ms | 10 000 | 100 | 77 304–78 276 kB | 0.34–0.38 s |
 | `bulk.pst` (200 000 records, 6 reps, 2026-12-20) | t = 513–540 ms | 200 000 | 2 000 | 77 596–78 204 kB | 0.72–0.77 s |
-| `garbage.bin` (error path, no index) | — (the worker never runs) | — | — | 72 440–72 464 kB | 4.99–5.34 s — the 5 000 ms hold, not indexing: there is no terminal index state to quit on |
+| `garbage.bin` (error path, no index; 3 reps, 2026-12-20) | — (the worker never runs) | — | — | 72 508–72 784 kB | 4.99–5.34 s — the 5 000 ms hold, not indexing: there is no terminal index state to quit on |
 
 **AC-06 (NFR-PERF-002, ≤ 1 min per GiB):** indexing the 1.02 GiB `huge.pst` completes in **0.239–0.260 s** after open — **235–256×** inside the bound (the bound for 1.02 GiB is 61.2 s). Chunk-commit throughput is measured separately on the 200 000-record fixture: 2 000 transactions of 100 rows each commit within 513–540 ms, i.e. 3 704–3 899 chunk commits per second. The §3.4 open record reports `elapsed_ms=0` for both files, because the bounded walk (≤ 2 MiB read, §5.1) never touches the rest of the file.
 
